@@ -49,17 +49,42 @@ both fail. The closure moves the loss from the diffusion to the viscosity (0.66 
 against the scheme's 0.27 and 0.66) and leaves the energy lost nearly where it was, 427 against
 429 J/m.
 
+After breaking, a reading added after the runs (2026-11-28): the energy lost since t1, of the
+energy at breaking, at t1 + 2, 4 and 6 and at t2, each model at its own t1 and t2, against the
+DNS's fig. 8(b) (`afterBreaking`). The reference is Mostert and Deike's curves read from the
+paper's vector paths (reference/mostert2020EnergyFigs.json); by their rule they give 0.305, and
+0.304, 0.301 and 0.293 on their three grids of fig. 2, 164 to 655 cells per depth. Recorded:
+
+    loss since t1      t1 + 2   t1 + 4   t1 + 6   t2      t1 + 4 to t2   t2 - t1
+    DNS                0.023    0.100    0.210    0.305   0.205          8.38
+    32 ppd             0.071    0.165    0.182    0.202   0.038          8.97
+    64 ppd             0.042    0.142    0.161    0.165   0.023          9.28
+
+Through the touchdown and splash-up the model loses more than the DNS. From t1 + 4 it nearly
+stops, while the DNS loses another 0.205 as its turbulent, bubbly cloud fills the depth, and that
+loss shrinks with the spacing. The whole deficit lies after the splash-up. Three quarters of the
+DNS's loss is viscous dissipation resolved in layers about 0.005 h0 thick (their fig. 2). The
+model has no air phase, the leading suspect, though unproven: Derakhti and Kirby (2014) find
+bubble-induced dissipation over half the total in a breaking region. By estimate the DNS's no-slip
+bed takes at most a tenth of the missing loss, and its Re little: the scheme's viscosity is about
+27 times water's at Re 40000. The energy lost after the splash-up is a limit of the model, not a
+failure of the comparison's definitions or window.
+
     python mostertEnergy.py <ppd> [--dualSphysicsSettings] [--energyBudget] [--densityDiffusion antuono]
-                                  [--viscosity closure]
+                                  [--viscosity closure] [--reread]
 
 Writes results/mostertEnergy_<ppd>[_dualSphysics][_budget].json, with endings for a diffusive term or
-a viscosity other than the scheme's.
+a viscosity other than the scheme's. The record keeps the wave's kinetic and potential energy over
+still water at every frame, the still reference's drift taken out, against t (g/h0)^1/2 (`series`),
+and the after-breaking reading (`afterBreaking`). With --reread the script takes the reading from
+the saved record without running.
 
 Sean Bowman [11/19/2026]
 
 '''
 
 import argparse
+import json
 import math
 import time
 
@@ -75,6 +100,8 @@ from pysurf.errors import NumericalInstabilityError
 mostertShareLost = 0.31
 waveHeight = 0.3
 budgetShareLimit = 0.1          # [-] of the mechanical energy lost, above which the walls or the time stepping read as part of the deficit
+afterBreakingOffsets = (2.0, 4.0, 6.0)  # [-] t - t1 in (h0/g)^1/2 at which the loss since breaking is read
+splashUpOffset = 4.0            # [-] t - t1 by which the splash-up is over in both the run and the DNS
 dualSphysics = {'soundSpeed': 20.0, 'smoothingLengthRatio': 1.5,
                 'solverOptions': {'negativePressure': True, 'viscosityLimiter': False, 'boundaryViscosityFactor': 1.0}}
 
@@ -116,6 +143,76 @@ def reportBudget(wave: BreakingWave, still: BreakingWave) -> dict:
 
     return budget
 
+def lossSinceBreaking(times: np.ndarray, mechanical: np.ndarray, breakingTime: float, endTimes: list) -> list[float]:
+
+    '''(E_b - E(t)) / E_b at each of `endTimes`, E_b the mechanical energy at `breakingTime`, by linear interpolation.'''
+
+    breakingEnergy = np.interp(breakingTime, times, mechanical)
+    return [float((breakingEnergy - np.interp(t, times, mechanical)) / breakingEnergy) for t in endTimes]
+
+def resampleCurve(curve: dict, grid: np.ndarray) -> np.ndarray:
+
+    '''A curve read from a figure on `grid`: points sorted by time, those at the same time (to 1e-3) averaged.'''
+
+    t, e = np.array(curve['t']), np.array(curve['E'])
+    order = np.argsort(t, kind = 'stable')
+    unique, inverse = np.unique(np.round(t[order], 3), return_inverse = True)
+    means = np.bincount(inverse, weights = e[order]) / np.bincount(inverse)
+    return np.interp(grid, unique, means)
+
+def readAfterBreaking(record: dict) -> dict:
+
+    '''
+    The loss since breaking, of the energy at breaking, at t1 + `afterBreakingOffsets` and at t2, the run's
+    against the DNS's (reference/mostert2020EnergyFigs.json, fig. 8(b)), each model at its own t1 and t2.
+    `afterSplashUp` is the loss from t1 + `splashUpOffset` to t2.
+    '''
+
+    series, dissipation = record['series'], record['dissipation']
+    times = np.array(series['t'])
+    t1, t2 = dissipation['breakingTime'] / common.timeScale, dissipation['activeEndTime'] / common.timeScale
+    run = lossSinceBreaking(times, np.array(series['kinetic']) + np.array(series['potential']), t1,
+                            [t1 + offset for offset in afterBreakingOffsets] + [t2])
+    reference = common.readReference('mostert2020EnergyFigs.json')['fig8b']
+    grid = np.arange(0.2, 49.9, 0.01)
+    dnsT1, dnsT2 = reference['breakingTime'], reference['activeEndTime']
+    dns = lossSinceBreaking(grid, resampleCurve(reference['curves']['mechanical'], grid), dnsT1,
+                            [dnsT1 + offset for offset in afterBreakingOffsets] + [dnsT2])
+    splashUp = afterBreakingOffsets.index(splashUpOffset)
+    return {'offsets': list(afterBreakingOffsets), 'run': run, 'dns': dns,
+            'activeTime': {'run': t2 - t1, 'dns': dnsT2 - dnsT1},
+            'afterSplashUp': {'run': run[-1] - run[splashUp], 'dns': dns[-1] - dns[splashUp]}}
+
+def reportAfterBreaking(reading: dict, ppd: int) -> None:
+
+    '''The after-breaking reading as printed lines.'''
+
+    labels = '  '.join(f't1 + {offset:.0f}' for offset in reading['offsets']) + '      t2'
+    print(f'  loss since breaking, of E_b:        {labels}', flush = True)
+    for name, label in (('run', f'{ppd} ppd'), ('dns', 'DNS (fig. 8b)')):
+        print(f'    {label:14s} (t2 - t1 {reading["activeTime"][name]:5.2f})  '
+              + '  '.join(f'{value:6.3f}' for value in reading[name])
+              + f'   after t1 + {splashUpOffset:.0f}: {reading["afterSplashUp"][name]:.3f}', flush = True)
+
+def recordName(ppd: int, useDualSphysics: bool, energyBudget: bool, densityDiffusion: str, viscosity: str,
+               noCorrection: bool) -> str:
+
+    '''The run's record name under results/.'''
+
+    return (f'mostertEnergy_{ppd}' + ('_dualSphysics' if useDualSphysics else '') + ('_budget' if energyBudget else '')
+            + common.diffusionSuffix(densityDiffusion) + common.viscositySuffix(viscosity)
+            + common.correctionSuffix(noCorrection))
+
+def reread(name: str) -> dict:
+
+    '''Take the after-breaking reading from a saved record and write the record back with it.'''
+
+    record = json.loads((common.resultsDir / f'{name}.json').read_text(encoding = 'utf-8'))
+    record['afterBreaking'] = readAfterBreaking(record)
+    reportAfterBreaking(record['afterBreaking'], record['particlesPerDepth'])
+    writeResult(name, record)
+    return record
+
 def main(ppd: int, useDualSphysics: bool, energyBudget: bool = False, densityDiffusion: str = 'hydrostatic',
          viscosity: str = 'scheme', noCorrection: bool = False) -> dict:
 
@@ -146,6 +243,13 @@ def main(ppd: int, useDualSphysics: bool, energyBudget: bool = False, densityDif
     except ValueError as error:
         dissipation = {'error': repr(error)}
     record['dissipation'] = dissipation
+    try:
+        # The histories behind the share, for overlays on Mostert and Deike's fig. 8(b)
+        times, kinetic, potential = wave.energyHistory(still)
+        record['series'] = {'t': np.round(times / common.timeScale, 4).tolist(), 'kinetic': np.round(kinetic, 3).tolist(),
+                            'potential': np.round(potential, 3).tolist()}
+    except ValueError as error:
+        record['series'] = {'error': repr(error)}
     if 'energyShareLost' in dissipation:
         shareError = percent(dissipation['energyShareLost'], mostertShareLost)
         rateError = percent(dissipation['scaledDissipation'], dissipation['scaledDissipationFit'])
@@ -161,9 +265,10 @@ def main(ppd: int, useDualSphysics: bool, energyBudget: bool = False, densityDif
         print(f'{ppd} ppd: active breaking not measured ({dissipation.get("error")}); fails', flush = True)
     if energyBudget and 'energyShareLost' in dissipation:
         record['budget'] = reportBudget(wave, still)
-    writeResult(f'mostertEnergy_{ppd}' + ('_dualSphysics' if settings else '') + ('_budget' if energyBudget else '')
-                + common.diffusionSuffix(densityDiffusion) + common.viscositySuffix(viscosity)
-                + common.correctionSuffix(noCorrection), record)
+    if 'energyShareLost' in dissipation and 't' in record['series']:
+        record['afterBreaking'] = readAfterBreaking(record)
+        reportAfterBreaking(record['afterBreaking'], ppd)
+    writeResult(recordName(ppd, useDualSphysics, energyBudget, densityDiffusion, viscosity, noCorrection), record)
     return record
 
 if __name__ == '__main__':
@@ -174,6 +279,12 @@ if __name__ == '__main__':
     common.addDiffusionArgument(parser)
     common.addViscosityArgument(parser)
     common.addCorrectionArgument(parser)
+    parser.add_argument('--reread', action = 'store_true',
+                        help = "take the after-breaking reading from the saved record instead of running")
     arguments = parser.parse_args()
-    main(arguments.ppd, arguments.dualSphysicsSettings, arguments.energyBudget, arguments.densityDiffusion,
-         arguments.viscosity, arguments.noContinuityCorrection)
+    if arguments.reread:
+        reread(recordName(arguments.ppd, arguments.dualSphysicsSettings, arguments.energyBudget,
+                          arguments.densityDiffusion, arguments.viscosity, arguments.noContinuityCorrection))
+    else:
+        main(arguments.ppd, arguments.dualSphysicsSettings, arguments.energyBudget, arguments.densityDiffusion,
+             arguments.viscosity, arguments.noContinuityCorrection)
