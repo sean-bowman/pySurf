@@ -79,7 +79,7 @@ dualSphysics = {'soundSpeed': 20.0, 'smoothingLengthRatio': 1.5,
                 'solverOptions': {'negativePressure': True, 'viscosityLimiter': False, 'boundaryViscosityFactor': 1.0}}
 
 def makeWave(ppd: int, startingWave: str, settings: dict | None, energyBudget: bool = False,
-             densityDiffusion: str = 'hydrostatic', viscosity: str = 'scheme') -> BreakingWave:
+             densityDiffusion: str = 'hydrostatic', viscosity: str = 'scheme', noCorrection: bool = False) -> BreakingWave:
 
     '''The beach run or its still-water reference, with pySurf's settings or `settings`, keeping the energy budget if asked.'''
 
@@ -87,7 +87,8 @@ def makeWave(ppd: int, startingWave: str, settings: dict | None, energyBudget: b
     wave = BreakingWave(depth = 1.0, waveHeight = waveHeight, beachSlope = math.tan(math.radians(3.0)),
                         particlesPerDepth = ppd, scheme = 'deltaSph', backend = 'gpu', startingWave = startingWave,
                         solverOptions = dict(settings['solverOptions'] if settings else {}, **options,
-                                             densityDiffusion = densityDiffusion),
+                                             densityDiffusion = densityDiffusion,
+                                             **({'continuityCorrection': False} if noCorrection else {})),
                         alphaViscosity = alpha,
                         smoothingLengthRatio = settings['smoothingLengthRatio'] if settings else None,
                         frameInterval = 0.1 * common.timeScale, energyBudget = energyBudget)
@@ -116,18 +117,18 @@ def reportBudget(wave: BreakingWave, still: BreakingWave) -> dict:
     return budget
 
 def main(ppd: int, useDualSphysics: bool, energyBudget: bool = False, densityDiffusion: str = 'hydrostatic',
-         viscosity: str = 'scheme') -> dict:
+         viscosity: str = 'scheme', noCorrection: bool = False) -> dict:
 
     '''Run the case at `ppd` particles per depth and report it against the criterion.'''
 
     settings = dualSphysics if useDualSphysics else None
     started = time.perf_counter()
-    still = makeWave(ppd, 'still', settings, energyBudget, densityDiffusion, viscosity)
+    still = makeWave(ppd, 'still', settings, energyBudget, densityDiffusion, viscosity, noCorrection)
     still.run(progress = False)
     stillPotential = np.array([frame.potentialEnergy for frame in still.frames])
     print(f'{ppd} ppd still water: potential energy change {stillPotential[-1] - stillPotential[0]:+.1f} J/m over the run, '
           f'{time.perf_counter() - started:.0f} s', flush = True)
-    wave = makeWave(ppd, 'exact', settings, energyBudget, densityDiffusion, viscosity)
+    wave = makeWave(ppd, 'exact', settings, energyBudget, densityDiffusion, viscosity, noCorrection)
     failure = None
     try:
         wave.run(progress = True)
@@ -138,7 +139,7 @@ def main(ppd: int, useDualSphysics: bool, energyBudget: bool = False, densityDif
     summary = wave.summary()
     summary.update(failure = failure, wall = time.perf_counter() - started)
     record = {'case': 'mostertEnergy', 'particlesPerDepth': ppd, 'settings': 'dualSphysics' if settings else 'pySurf',
-              'densityDiffusion': densityDiffusion, 'viscosity': viscosity,
+              'densityDiffusion': densityDiffusion, 'viscosity': viscosity, 'continuityCorrection': not noCorrection,
               'summary': summary, 'reference': {'shareLost': mostertShareLost}}
     try:
         dissipation = wave.breakingDissipation(reference = still)
@@ -161,7 +162,8 @@ def main(ppd: int, useDualSphysics: bool, energyBudget: bool = False, densityDif
     if energyBudget and 'energyShareLost' in dissipation:
         record['budget'] = reportBudget(wave, still)
     writeResult(f'mostertEnergy_{ppd}' + ('_dualSphysics' if settings else '') + ('_budget' if energyBudget else '')
-                + common.diffusionSuffix(densityDiffusion) + common.viscositySuffix(viscosity), record)
+                + common.diffusionSuffix(densityDiffusion) + common.viscositySuffix(viscosity)
+                + common.correctionSuffix(noCorrection), record)
     return record
 
 if __name__ == '__main__':
@@ -171,6 +173,7 @@ if __name__ == '__main__':
     parser.add_argument('--energyBudget', action = 'store_true', help = 'keep and report the energy budget')
     common.addDiffusionArgument(parser)
     common.addViscosityArgument(parser)
+    common.addCorrectionArgument(parser)
     arguments = parser.parse_args()
     main(arguments.ppd, arguments.dualSphysicsSettings, arguments.energyBudget, arguments.densityDiffusion,
-         arguments.viscosity)
+         arguments.viscosity, arguments.noContinuityCorrection)

@@ -85,6 +85,19 @@ def viscositySuffix(form: str) -> str:
 
     return '' if form == 'scheme' else f'_{form}'
 
+def addCorrectionArgument(parser) -> None:
+
+    '''The --noContinuityCorrection option of the gate scripts: the scheme without its kernel gradient correction.'''
+
+    parser.add_argument('--noContinuityCorrection', action = 'store_true',
+                        help = "run without the continuity equation's kernel gradient correction (roadmap item 9)")
+
+def correctionSuffix(off: bool) -> str:
+
+    '''The ending a record's name takes for a run without the continuity correction.'''
+
+    return '_noCorrection' if off else ''
+
 def writeResult(name: str, record: dict) -> Path:
 
     '''Write a run's record to results/<name>.json and return the path.'''

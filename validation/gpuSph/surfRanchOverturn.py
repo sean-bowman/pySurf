@@ -131,7 +131,8 @@ def detachedParticles(positions: np.ndarray, support: float, crestX: float) -> d
     return {'all': int(np.count_nonzero(detached)), 'window': int(np.count_nonzero(detached & window)),
             'windowParticles': int(np.count_nonzero(window)), 'threshold': detachedNeighbors}
 
-def main(ppd: int, densityDiffusion: str = 'hydrostatic', viscosity: str = 'scheme', snapshot: Path | None = None) -> dict:
+def main(ppd: int, densityDiffusion: str = 'hydrostatic', viscosity: str = 'scheme', snapshot: Path | None = None,
+         noCorrection: bool = False) -> dict:
 
     '''Run the case at `ppd` particles per depth and report it against the criteria.'''
 
@@ -143,7 +144,8 @@ def main(ppd: int, densityDiffusion: str = 'hydrostatic', viscosity: str = 'sche
     wave = BreakingWave(depth = 1.0, waveHeight = 0.6, beachSlope = slope, bathymetry = reef(), startX = 15.0,
                         particlesPerDepth = ppd, scheme = 'deltaSph', startingWave = 'serre', backend = 'gpu',
                         frameInterval = 0.05, alphaViscosity = alpha,
-                        solverOptions = dict(options, densityDiffusion = densityDiffusion))
+                        solverOptions = dict(options, densityDiffusion = densityDiffusion,
+                                             **({'continuityCorrection': False} if noCorrection else {})))
     wave.run(endTime = compareTime, progress = True)
     support = wave.solver.config.supportRadius
     saved = {}
@@ -172,12 +174,13 @@ def main(ppd: int, densityDiffusion: str = 'hydrostatic', viscosity: str = 'sche
     print(f'  detached particles (under {detachedNeighbors} fluid neighbors): {beforeImpact["all"]} before impact, '
           f'{atTouchdown["all"]} at touchdown, {atTouchdown["window"]} of them in the overturn window', flush = True)
     record = {'case': 'surfRanchOverturn', 'particlesPerDepth': ppd, 'densityDiffusion': densityDiffusion,
-              'viscosity': viscosity, 'summary': summary, 'dns': dns,
+              'viscosity': viscosity, 'continuityCorrection': not noCorrection, 'summary': summary, 'dns': dns,
               'surface': {'compareTime': compareTime, 'largestGap': largest, 'rmsGap': rms, 'passes': surfacePasses},
               'detached': {'compare': beforeImpact, 'touchdown': atTouchdown}}
     if snapshot is not None:
         snapshot.mkdir(parents = True, exist_ok = True)
-        name = f'surfRanchOverturn_{ppd}' + common.diffusionSuffix(densityDiffusion) + common.viscositySuffix(viscosity)
+        name = (f'surfRanchOverturn_{ppd}' + common.diffusionSuffix(densityDiffusion) + common.viscositySuffix(viscosity)
+                + common.correctionSuffix(noCorrection))
         np.savez_compressed(snapshot / f'{name}.npz', crestX = crestX, spacing = wave.spacing, bem = bemSurface, **saved)
     if summary.get('touchedDown'):
         checks = {'impactX': (summary['impactX'] - dns['impactX'], 0.5, 'h0'),
@@ -198,8 +201,8 @@ def main(ppd: int, densityDiffusion: str = 'hydrostatic', viscosity: str = 'sche
               f'{summary["wall"]:.0f} s', flush = True)
     else:
         print(f'{ppd} ppd: no touchdown read; the overturn criteria fail', flush = True)
-    writeResult(f'surfRanchOverturn_{ppd}' + common.diffusionSuffix(densityDiffusion) + common.viscositySuffix(viscosity),
-                record)
+    writeResult(f'surfRanchOverturn_{ppd}' + common.diffusionSuffix(densityDiffusion) + common.viscositySuffix(viscosity)
+                + common.correctionSuffix(noCorrection), record)
     return record
 
 if __name__ == '__main__':
@@ -207,6 +210,7 @@ if __name__ == '__main__':
     parser.add_argument('ppd', type = int, help = 'particles per depth')
     common.addDiffusionArgument(parser)
     common.addViscosityArgument(parser)
+    common.addCorrectionArgument(parser)
     parser.add_argument('--snapshot', type = Path, default = None, help = "folder for the overturn window's particles")
     arguments = parser.parse_args()
-    main(arguments.ppd, arguments.densityDiffusion, arguments.viscosity, arguments.snapshot)
+    main(arguments.ppd, arguments.densityDiffusion, arguments.viscosity, arguments.snapshot, arguments.noContinuityCorrection)

@@ -110,7 +110,9 @@ def testTheBudgetClosesOnTheArraySolver():
 # The delta-LES-SPH closure in Meringolo et al.'s form, alone, and with the limited viscosity
 closureForms = {'published': dict(densityDiffusion = 'antuono', turbulenceClosure = 'deltaLes', alphaViscosity = 0.0,
                                   viscosityLimiter = False),
-                'hybrid': dict(densityDiffusion = 'antuono', turbulenceClosure = 'deltaLes')}
+                'hybrid': dict(densityDiffusion = 'antuono', turbulenceClosure = 'deltaLes'),
+                'physicalViscosity': dict(densityDiffusion = 'antuono', kinematicViscosity = 1e-3, alphaViscosity = 0.0,
+                                          viscosityLimiter = False)}
 
 @pytest.mark.parametrize('form', list(closureForms))
 def testTheBudgetClosesWithTheTurbulenceClosure(form):

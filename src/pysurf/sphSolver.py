@@ -65,7 +65,7 @@ is under a millimeter; free-slip walls are the closer approximation, and the one
 references assume. On a solitary wave of H/d = 0.3 crossing a flat channel at 8 particles per
 depth, free-slip walls cut the crest height lost in 3 s from 0.059 d to 0.052 d.
 
-Seven options replace parts of that scheme, and the scheme's kernel is a choice:
+Eight options replace parts of that scheme, and the scheme's kernel is a choice:
 
     densityDiffusion    the delta-SPH term of Molteni and Colagrossi (2009) in the continuity
                         equation, on the density less its hydrostatic part when 'hydrostatic', so
@@ -94,7 +94,13 @@ Seven options replace parts of that scheme, and the scheme's kernel is a choice:
                         spacings down, over a layer as deep as the kernel is wide. With c0 ten
                         times the speed of a solitary wave of H/d = 0.3, a one percent density
                         error carries 1.3 d of head, so the layer swells and opens voids. The
-                        correction makes the sum exact for a linear velocity field.
+                        correction makes the sum exact for a linear velocity field. Applied to the
+                        continuity sum alone, it no longer pairs the pressure term's work with the
+                        elastic energy: in Marrone et al.'s (2016) confined dam break the run-up jet
+                        off the wall shatters and the flow loses most of its energy by t (g/H)^1/2 =
+                        10, where without the correction the energy lost follows their converged
+                        single-phase solution within 0.008 of the energy released at H/Δx = 200
+                        (`validation/gpuSph/damBreakEnergy.py`, 2026-11-28).
     negativePressure    lets the fluid carry tension, where the scheme clamps the Tait pressure at
                         zero. The clamp suits the Shepard filter, whose free-surface densities read
                         low; with continuity density it leaves water near zero pressure, such as a
@@ -122,7 +128,12 @@ Seven options replace parts of that scheme, and the scheme's kernel is a choice:
                         on Mostert and Deike's beach stays at 0.156 of the wave's, against the
                         scheme's 0.155 and their DNS's 0.31: the closure changes which term removes
                         the energy, not how much. It is not validated on breaking waves.
-    kernelType         'cubicSpline' with h = 1.3 spacings, or 'wendlandC2' with h = 2.5 to 3
+    kinematicViscosity  a physical viscosity on every fluid pair, in the form of Marrone et al.
+                        (2016, eqs. 21 and 22) and of the closure's own molecular term
+                        (`closureViscosity` with the eddy coefficients zero), for runs at a set
+                        Reynolds number; the walls stay free-slip. The closure takes its nu from it,
+                        water's by default.
+    kernelType        'cubicSpline' with h = 1.3 spacings, or 'wendlandC2' with h = 2.5 to 3
                         spacings. A fluid particle sliding over a wall of particles one spacing
                         apart feels sum_w grad W ripple along the wall: by 1.3% of its normal force
                         with the cubic spline at h = 1.3 spacings and by 0.05% with the Wendland at
@@ -383,6 +394,10 @@ class SimulationConfig:
         viscosity on every fluid pair and a density diffusion coefficient per pair, both from each
         particle's strain rate (`closureCoefficients`, `closureViscosity`). It needs a diffusive
         term, whose `diffusionDelta` it replaces, and adds to `alphaViscosity`'s term
+    kinematicViscosity : float | None
+        The fluid's physical viscosity nu [m^2/s], carried on every fluid pair in Marrone et al.'s
+        (2016) form (`closureViscosity` with zero eddy coefficients); None for none, except that the
+        turbulence closure then takes water's (`constants.freshwaterKinematicViscosity`)
     backend : str
         'numpy', the array formulation of this module; 'compiled', the same equations compiled
         with numba and run across threads (`pysurf.sphCompiled`); or 'gpu', the same sums on Warp's
@@ -422,6 +437,7 @@ class SimulationConfig:
     continuityCorrection: bool = False
     viscosityLimiter: bool = False
     turbulenceClosure: str = 'none'
+    kinematicViscosity: float | None = None
     backend: str = 'numpy'
 
     @property
@@ -1483,12 +1499,20 @@ class WcsphSolver:
         self._closure = config.turbulenceClosure == 'deltaLes'
         if self._closure and config.densityDiffusion == 'none':
             raise ValueError('The delta-LES-SPH closure sets the diffusive term\'s coefficient; it needs a densityDiffusion.')
+        if config.kinematicViscosity is not None and config.kinematicViscosity < 0.0:
+            raise ValueError(f'The kinematic viscosity {config.kinematicViscosity} m^2/s is negative.')
+        # The physical viscosity every fluid pair carries: the configured one, or water's under the closure
+        if config.kinematicViscosity is not None:
+            self._kinematicViscosity = float(config.kinematicViscosity)
+        else:
+            self._kinematicViscosity = constants.freshwaterKinematicViscosity if self._closure else 0.0
+        self._pairViscosity = self._closure or self._kinematicViscosity > 0.0
         if (config.densityDiffusion != 'none' or config.particleShifting or config.wallPressure != 'continuity'
                 or config.negativePressure or config.continuityCorrection
-                or config.viscosityLimiter or self._closure) and config.backend == 'compiled':
+                or config.viscosityLimiter or self._pairViscosity) and config.backend == 'compiled':
             raise ValueError('The compiled backend has no density diffusion, particle shifting, extrapolated wall '
-                             'pressure, negative pressure, continuity correction, viscosity limiter or turbulence '
-                             'closure; use the numpy or gpu backend.')
+                             'pressure, negative pressure, continuity correction, viscosity limiter, turbulence '
+                             'closure or physical viscosity; use the numpy or gpu backend.')
         self._compiled = config.backend == 'compiled'
         self._gpu = None
         if self._compiled:
@@ -1514,8 +1538,7 @@ class WcsphSolver:
             self._gpu.setNegativePressure(config.negativePressure)
             self._gpu.setContinuityCorrection(config.continuityCorrection)
             self._gpu.setViscosityLimiter(config.viscosityLimiter)
-            self._gpu.setClosure(self._closure, self._speedOfSound, config.referenceDensity,
-                                 constants.freshwaterKinematicViscosity)
+            self._gpu.setClosure(self._closure, self._speedOfSound, config.referenceDensity, self._kinematicViscosity)
 
     # -- Private Helper Methods -- #
     def _updatePairs(self) -> None:
@@ -1628,18 +1651,21 @@ class WcsphSolver:
                                         self._pairLength, self._speedOfSound, config.alphaViscosity, reconstructed)
         if config.boundaryViscosityFactor != 1.0:
             viscosity[self._boundaryPairs] *= config.boundaryViscosityFactor
-        if self._closure:
-            # The coefficients come from the step's starting velocities; the diffusion reuses them
-            alphas, self._closureDeltas = closureCoefficients(velocityGradient, p.isFluid,
-                                                              config.smoothingLength if p.lengths is None else p.lengths,
-                                                              self._speedOfSound)
+        if self._pairViscosity:
+            if self._closure:
+                # The coefficients come from the step's starting velocities; the diffusion reuses them
+                alphas, self._closureDeltas = closureCoefficients(velocityGradient, p.isFluid,
+                                                                  config.smoothingLength if p.lengths is None else p.lengths,
+                                                                  self._speedOfSound)
+            else:
+                alphas = np.zeros(p.nParticles)
             fluidPairs = ~self._boundaryPairs
             pairLength = self._pairLength[fluidPairs] if np.ndim(self._pairLength) else self._pairLength
             fi, fj = i[fluidPairs], j[fluidPairs]
             viscosity[fluidPairs] += closureViscosity(relativeVelocity[fluidPairs], self._separation[fluidPairs],
                                                       self._distance[fluidPairs], p.densities[fi], p.densities[fj],
                                                       pairLength, self._speedOfSound, config.referenceDensity,
-                                                      alphas[fi], alphas[fj])
+                                                      alphas[fi], alphas[fj], self._kinematicViscosity)
 
         accelerations = pairAccelerations(self._masses, p.densities, p.pressures, i, j, gradients,
                                           viscosity, p.nParticles)

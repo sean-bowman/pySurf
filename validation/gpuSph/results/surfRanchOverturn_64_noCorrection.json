@@ -1,0 +1,58 @@
+{
+ "case": "surfRanchOverturn",
+ "particlesPerDepth": 64,
+ "densityDiffusion": "hydrostatic",
+ "viscosity": "scheme",
+ "continuityCorrection": false,
+ "summary": {
+  "slopeParameter": 0.1360776571673322,
+  "predictedBreakerType": "plunging",
+  "particlesPerDepth": 64,
+  "bedFitted": true,
+  "startJitter": 0.0,
+  "startSeed": 1,
+  "startPacking": false,
+  "faceArc": 2.0,
+  "fluidParticles": 189728,
+  "wallClockSeconds": 550.006988100009,
+  "broke": true,
+  "breakingTime": 3.678776566056389,
+  "breakingIndex": 0.7290806635576585,
+  "breakingHeightOverDepth": 0.7192124428575519,
+  "breakingTroughOverDepth": 0.13545259734547943,
+  "breakingWaveHeightOverDepth": 0.5837598455120725,
+  "breakingDepthOverDepth": 0.98646484375,
+  "breakingDistanceFromToe": 0.1953125,
+  "breakingFaceDepthOverDepth": 0.9853181685821698,
+  "maxRunupOverDepth": -0.371,
+  "touchedDown": false,
+  "wall": 868.8115529000061
+ },
+ "dns": {
+  "impactX": 42.05,
+  "impactHeightOverDepth": 0.64,
+  "overturnAreaOverImpactHeightSquared": 0.352,
+  "jetAreaOverImpactHeightSquared": 0.22,
+  "overturnAngle": 33.0
+ },
+ "surface": {
+  "compareTime": 6.281894949700848,
+  "largestGap": 11.117234485024195,
+  "rmsGap": 1.781116703152571,
+  "passes": false
+ },
+ "detached": {
+  "compare": {
+   "all": 1,
+   "window": 1,
+   "windowParticles": 15145,
+   "threshold": 12
+  },
+  "touchdown": {
+   "all": 1,
+   "window": 1,
+   "windowParticles": 15145,
+   "threshold": 12
+  }
+ }
+}

@@ -316,9 +316,10 @@ def accelerationKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows:
     a_i = -sum_j m_j (p_i / rho_i^2 + p_j / rho_j^2 + Pi_ij) grad W_ij + g on the fluid, zero on the
     boundary, each pair at h_ij = (h_i + h_j) / 2. With `limited`, a fluid pair's Pi_ij takes its
     velocity difference less its linear part from the velocity `gradients`
-    (`sphSolver.limitedVelocityDifference`) and acts where both differences approach. With `closure`,
-    every fluid pair's Pi_ij adds the delta-LES-SPH term (`sphSolver.closureViscosity`) from the
-    particles' `eddyAlphas` (`closureKernel`), `waterTerm` being K nu / c0. With `budget`, each fluid
+    (`sphSolver.limitedVelocityDifference`) and acts where both differences approach. With `closure`
+    1, every fluid pair's Pi_ij adds the physical viscosity's term (`sphSolver.closureViscosity` with
+    zero eddy coefficients), `waterTerm` being K nu / c0; with 2, the delta-LES-SPH term, which adds
+    the particles' `eddyAlphas` (`closureKernel`). With `budget`, each fluid
     particle's `parts` row takes its acceleration from the pressure and the viscosity of fluid and
     of boundary neighbors, in `sphEnergy.deviceTerms` order, for the energy budget.
 
@@ -340,7 +341,7 @@ def accelerationKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows:
     if limited != 0:
         gradientI = gradients[i]
     alphaI = float(0.0)
-    if closure != 0:
+    if closure == 2:
         alphaI = eddyAlphas[i]
     total = wp.vec3(0.0, 0.0, 0.0)
     pressureFluid = wp.vec3(0.0, 0.0, 0.0)
@@ -387,11 +388,12 @@ def accelerationKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows:
                     viscosity = viscosity * boundaryFactor
             if closure != 0 and fluid[j] != wp.uint8(0):
                 # alpha_ij = K nu / (c0 h_ij) + the harmonic mean of the two eddy alphas, on every pair
-                alphaJ = eddyAlphas[j]
-                both = alphaI + alphaJ
                 mean = float(0.0)
-                if both > 0.0:
-                    mean = 2.0 * alphaI * alphaJ / both
+                if closure == 2:
+                    alphaJ = eddyAlphas[j]
+                    both = alphaI + alphaJ
+                    if both > 0.0:
+                        mean = 2.0 * alphaI * alphaJ / both
                 viscosity += -(waterTerm / h + mean) * soundSpeed * h * referenceDensity * plain \
                     / (r * r * densityI * densityJ)
             coefficient = -(own + pressures[j] / (densityJ * densityJ) + viscosity) * masses[j]
@@ -1554,7 +1556,7 @@ class PairSums:
         self.negativePressure = False
         self.correctContinuity = False
         self.limitViscosity = False
-        self.closure = {'enabled': False, 'soundSpeed': 1.0, 'referenceDensity': 1000.0, 'waterTerm': 0.0}
+        self.closure = {'enabled': False, 'mode': 0, 'soundSpeed': 1.0, 'referenceDensity': 1000.0, 'waterTerm': 0.0}
         self.trackEnergy = False
         self._noCorrections = wp.zeros(1, dtype = wp.mat33, device = self.device)
         self._noGradients = wp.zeros(1, dtype = wp.vec3, device = self.device)
@@ -1738,7 +1740,7 @@ class PairSums:
         d, closure = self._device, self.closure
         gradients = d['gradients'] if self.limitViscosity else self._noCorrections
         alphas = d['eddyAlphas'] if closure['enabled'] else self._noScalars
-        return [gradients, int(self.limitViscosity), int(closure['enabled']), alphas, closure['referenceDensity'],
+        return [gradients, int(self.limitViscosity), closure['mode'], alphas, closure['referenceDensity'],
                 closure['waterTerm']]
 
     def setViscosityLimiter(self, enabled: bool) -> None:
@@ -1754,22 +1756,25 @@ class PairSums:
         '''
 
         Whether the accelerations and the diffusive term carry the delta-LES-SPH closure
-        (`sphSolver.closureCoefficients`, `sphSolver.closureViscosity`).
+        (`sphSolver.closureCoefficients`, `sphSolver.closureViscosity`), and the physical viscosity
+        every fluid pair carries with it or alone.
 
         Parameters:
         -----------
         enabled : bool
-            The closure on or off
+            The closure's eddy viscosity and diffusion on or off
         soundSpeed : float
             c0 [m/s]
         referenceDensity : float
             rho0 [kg/m^3]
         kinematicViscosity : float
-            The fluid's own viscosity nu [m^2/s], which every fluid pair's alpha_ij carries
+            The fluid's own viscosity nu [m^2/s], which every fluid pair's alpha_ij carries; with the
+            closure off and nu above zero, the pairs carry the physical viscosity alone
 
         '''
 
-        self.closure = {'enabled': bool(enabled), 'soundSpeed': float(soundSpeed),
+        mode = 2 if enabled else (1 if kinematicViscosity > 0.0 else 0)
+        self.closure = {'enabled': bool(enabled), 'mode': mode, 'soundSpeed': float(soundSpeed),
                         'referenceDensity': float(referenceDensity),
                         'waterTerm': 2.0 * (self.dimensions + 2) * float(kinematicViscosity) / float(soundSpeed)}
         if enabled:

@@ -1,0 +1,116 @@
+{
+ "case": "mostertEnergy",
+ "particlesPerDepth": 64,
+ "settings": "pySurf",
+ "densityDiffusion": "hydrostatic",
+ "viscosity": "scheme",
+ "continuityCorrection": false,
+ "summary": {
+  "slopeParameter": 0.1455339591135131,
+  "predictedBreakerType": "plunging",
+  "particlesPerDepth": 64,
+  "bedFitted": true,
+  "startJitter": 0.0,
+  "startSeed": 1,
+  "startPacking": false,
+  "faceArc": 2.0,
+  "fluidParticles": 96360,
+  "wallClockSeconds": 561.267637300014,
+  "broke": true,
+  "breakingTime": 5.878989550103652,
+  "breakingIndex": 1.7168576435516503,
+  "breakingHeightOverDepth": 0.4307733171452437,
+  "breakingTroughOverDepth": -0.004033205754137015,
+  "breakingWaveHeightOverDepth": 0.4348065228993807,
+  "breakingDepthOverDepth": 0.25090799971866407,
+  "breakingDistanceFromToe": 14.293526849051908,
+  "breakingFaceDepthOverDepth": 0.2448194554941412,
+  "maxRunupOverDepth": 0.778464523026348,
+  "touchedDown": true,
+  "touchdownTime": 6.088205972828015,
+  "jetTipX": 27.666175013389815,
+  "impactX": 27.758657837201188,
+  "impactHeightOverDepth": 0.44842058254690853,
+  "cavityAreaOverDepthSquared": 0.0007715300212112197,
+  "cavityAreaOverBreakingHeightSquared": 0.00408094487414452,
+  "pocketAreaOverDepthSquared": 0.001044976334128478,
+  "overturnAreaOverImpactHeightSquared": 0.0038369112391468427,
+  "jetAreaOverImpactHeightSquared": 0.010515594560693477,
+  "overturnAspectRatio": 0.14721630654735796,
+  "overturnAngle": -117.62680250960494,
+  "failure": null,
+  "wall": 870.1181337999878
+ },
+ "reference": {
+  "shareLost": 0.31
+ },
+ "dissipation": {
+  "breakingTime": 5.878989550103652,
+  "activeEndTime": 9.109073947777153,
+  "activeDuration": 3.230084397673501,
+  "activeDurationOverScale": 10.11519379588973,
+  "startEnergy": 2763.764288039066,
+  "breakingEnergy": 2776.4525299008365,
+  "activeEndEnergy": 2324.445780689018,
+  "energyShareLost": 0.1628000998914835,
+  "dissipationRate": 139.9365135899794,
+  "scaledDissipation": 0.001117579426820542,
+  "scaledDissipationFit": 0.0019763257088497117,
+  "breakingHeightOverDepth": 0.4307733171452437,
+  "breakingFaceDepthOverDepth": 0.2448194554941412,
+  "activeEndReached": true
+ },
+ "verdict": {
+  "shareError": -47.483838744682735,
+  "rateError": -43.45165769912435,
+  "passes": false
+ },
+ "budget": {
+  "breakingTime": 5.878989550103652,
+  "activeEndTime": 9.109073947777153,
+  "terms": {
+   "pressureFluid": -151.2927733326244,
+   "viscosityFluid": -98.7868348482368,
+   "pressureWall": -199.32936413645137,
+   "viscosityWall": 0.0,
+   "gravityWork": 140.59208777711268,
+   "continuityFluid": 145.03957415686367,
+   "continuityWall": 132.1636975890747,
+   "correction": 0.0,
+   "diffusion": -280.85401868768537,
+   "floor": 0.0,
+   "drift": -140.68589143962143,
+   "clamp": -2.5039672029773308,
+   "shifting": 0.0,
+   "filter": 0.0,
+   "refinement": 0.0
+  },
+  "groups": {
+   "viscous": -98.7868348482368,
+   "diffusive": -280.85401868768537,
+   "walls": -69.66963375035401,
+   "correction": 0.0,
+   "timeStepping": -6.347002838269475,
+   "other": 0.0,
+   "total": -455.65749012454563
+  },
+  "mechanicalChange": -452.00674921181826,
+  "elasticChange": -3.6507480240845496,
+  "closure": 7.1113572062131425e-06,
+  "shareOfLoss": {
+   "viscous": 0.21855168096603697,
+   "diffusive": 0.621349170510001,
+   "walls": 0.1541340563428304,
+   "correction": -0.0,
+   "timeStepping": 0.01404183200657289,
+   "other": -0.0,
+   "elastic": -0.008076755558297528
+  },
+  "reading": {
+   "limit": 0.1,
+   "partOfDeficit": [
+    "walls"
+   ]
+  }
+ }
+}

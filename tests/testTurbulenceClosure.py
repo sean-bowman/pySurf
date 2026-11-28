@@ -103,6 +103,24 @@ def testTheViscosityIsTheContinuumDissipationOfASimpleShear():
 
     assert np.mean(perParticle[interior]) / (s * s) == pytest.approx(mu * gamma**2, rel = 0.02)
 
+def testThePhysicalViscosityIsTheContinuumDissipationOfASimpleShear():
+
+    # The molecular term alone, the eddy coefficients zero: mu = rho0 nu
+    gamma, nu = 3.0, 2.91e-4
+    positions = lattice(40, 40)
+    count = len(positions)
+    velocities = np.column_stack([gamma * positions[:, 1], np.zeros(count)])
+    densities, masses = np.full(count, rho0), np.full(count, rho0 * s * s)
+    pairs = pairsOf(positions)
+    removed = pairDissipation(pairs, masses, velocities, closurePi(pairs, velocities, densities, np.zeros(count), nu))
+    perParticle = np.zeros(count)
+    np.add.at(perParticle, pairs['i'], 0.5 * removed)
+    np.add.at(perParticle, pairs['j'], 0.5 * removed)
+    reach = 2.0 * h
+    interior = np.all((positions > reach) & (positions < 40 * s - reach), axis = 1)
+
+    assert np.mean(perParticle[interior]) / (s * s) == pytest.approx(rho0 * nu * gamma**2, rel = 0.02)
+
 @pytest.mark.parametrize('dimensions', [2, 3])
 def testTheViscosityConservesMomentumAndNeverFeedsTheFlow(dimensions):
 
@@ -190,6 +208,10 @@ def testTheClosureNeedsADiffusiveTermAndAValidName():
     with pytest.raises(ValueError):
         WcsphSolver(SimulationConfig(**base, turbulenceClosure = 'deltaLes', densityDiffusion = 'antuono',
                                      backend = 'compiled'))
+    with pytest.raises(ValueError):
+        WcsphSolver(SimulationConfig(**base, kinematicViscosity = -1e-6))
+    with pytest.raises(ValueError):
+        WcsphSolver(SimulationConfig(**base, kinematicViscosity = 1e-6, backend = 'compiled'))
 
 # Meringolo et al.'s model: the closure alone; the hybrid keeps the limited artificial viscosity
 forms = {'published': dict(alphaViscosity = 0.0, viscosityLimiter = False),

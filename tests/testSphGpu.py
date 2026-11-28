@@ -260,6 +260,38 @@ def testClosureAccelerationsMatchTheArrayFormulation(device, dimensions, periodi
 
 @pytest.mark.parametrize('device', devices)
 @pytest.mark.parametrize('dimensions, periodic', cases)
+@pytest.mark.parametrize('kernelType', kernelTypes)
+def testPhysicalViscosityAccelerationsMatchTheArrayFormulation(device, dimensions, periodic, kernelType):
+
+    # The molecular term alone on every fluid pair, beside the plain artificial viscosity
+    nu = 0.05
+    case = cloud(dimensions, periodic, kernelType = kernelType)
+    i, j, fluid, densities = case['i'], case['j'], case['isFluid'], case['densities']
+    velocities = strainedFlow(case)
+    gravity = np.zeros(dimensions)
+    gravity[-1] = -9.81
+    factor = 0.3
+    relative = velocities[i] - velocities[j]
+    boundaryPairs = ~(fluid[i] & fluid[j])
+    viscosity = artificialViscosity(relative, case['separation'], case['distance'], 0.5 * (densities[i] + densities[j]),
+                                    case['h'], c0, alpha)
+    viscosity[boundaryPairs] *= factor
+    pairs = ~boundaryPairs
+    none = np.zeros(int(np.count_nonzero(pairs)))
+    viscosity[pairs] += closureViscosity(relative[pairs], case['separation'][pairs], case['distance'][pairs],
+                                         densities[i[pairs]], densities[j[pairs]], case['h'], c0, rho0, none, none, nu)
+    expected = pairAccelerations(case['masses'], densities, case['pressures'], i, j, case['gradients'], viscosity, len(fluid))
+    expected[fluid] += gravity
+    expected[~fluid] = 0.0
+    pairSums = sums(case, device)
+    pairSums.setClosure(False, c0, rho0, nu)
+    result = pairSums.pairAccelerations(velocities, densities, case['pressures'], c0, alpha, factor, gravity)
+
+    assert pairSums.closure['mode'] == 1
+    assert result == pytest.approx(expected, abs = 1e-5 * np.abs(expected).max())
+
+@pytest.mark.parametrize('device', devices)
+@pytest.mark.parametrize('dimensions, periodic', cases)
 @pytest.mark.parametrize('mode', ['hydrostatic', 'antuono'])
 def testClosureDiffusionMatchesTheArrayFormulation(device, dimensions, periodic, mode):
 
@@ -593,7 +625,9 @@ def testRenormalizedDiffusionStepsOnTheDeviceAsOnTheHost():
 closureForms = {'published': dict(deltaContinuity, densityDiffusion = 'antuono', turbulenceClosure = 'deltaLes',
                                   alphaViscosity = 0.0),
                 'hybrid': dict(deltaContinuity, densityDiffusion = 'antuono', turbulenceClosure = 'deltaLes',
-                               alphaViscosity = 0.01, viscosityLimiter = True)}
+                               alphaViscosity = 0.01, viscosityLimiter = True),
+                'physicalViscosity': dict(deltaContinuity, densityDiffusion = 'antuono', kinematicViscosity = 1e-3,
+                                          alphaViscosity = 0.0)}
 
 @pytest.mark.parametrize('form', list(closureForms))
 def testDeviceStepsFollowHostStepsWithTheClosure(form):
