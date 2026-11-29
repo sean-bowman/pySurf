@@ -504,6 +504,22 @@ def shiftsOf(positions: np.ndarray, isFluid: np.ndarray | None = None, size: flo
 
     return shift, fields, (i, j)
 
+def testWithoutTheAntiClumpingWeightTheConcentrationGradientIsThePlainOne():
+
+    # R = 0, Lind et al.'s shift: grad C is grad C0 on a disordered block
+    positions, i, j, separation, distance, gradients, fluid = jitteredBlock()
+    values = kernel.evaluateBatch(distance, h)
+    densities = rho0 * (1.0 + np.linspace(-0.003, 0.003, len(positions)))
+    weighted = shiftingFields(rho0 * s**2, densities, i, j, separation, values, gradients, len(positions),
+                              kernel.evaluate(s, h))
+    plain = shiftingFields(rho0 * s**2, densities, i, j, separation, values, gradients, len(positions),
+                           kernel.evaluate(s, h), 0.0)
+
+    assert np.array_equal(plain[0], plain[1])
+    assert np.abs(weighted[0] - weighted[1]).max() > 1e-3 * np.abs(weighted[1]).max()
+    for field in range(1, 4):
+        assert np.array_equal(plain[field], weighted[field])
+
 def testShiftingLeavesALatticeInsideTheWaterAlone():
 
     positions = latticePoints([0.0, 0.0], [0.2, 0.1], s)

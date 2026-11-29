@@ -18,7 +18,8 @@ Each step:
        `wallPressure = 'extrapolated'` the boundary takes its pressure from the fluid around it
     4. Acceleration from the symmetric pressure gradient, Monaghan's artificial viscosity and
        gravity; with `viscosityLimiter` the viscosity sees each pair's velocity difference less
-       its linear part
+       its linear part; with `momentumCorrection` the pressure gradient takes the kernel gradient
+       correction
     5. Time step from the acoustic CFL and force conditions
     6. Kick the velocity, update the density from the kicked velocity, with the delta-SPH
        diffusive term when `densityDiffusion` is set, then drift the position with the
@@ -101,6 +102,19 @@ Eight options replace parts of that scheme, and the scheme's kernel is a choice:
                         10, where without the correction the energy lost follows their converged
                         single-phase solution within 0.008 of the energy released at H/Δx = 200
                         (`validation/gpuSph/damBreakEnergy.py`, 2026-11-28).
+    momentumCorrection  the kernel gradient correction in the momentum equation, in a form whose
+                        pair forces stay equal and opposite (`momentumMatrices`, `pairAccelerations`):
+                        'pairAverage', Zago et al.'s (2021) B_ij = ((M_i + M_j) / 2)^-1 on the
+                        pressure and viscosity term, weighted by the pair's kernel sums as Schulze
+                        et al. (2025) do so it fades where the support thins at the free surface;
+                        or 'reverse', Zhang, Adams and Hu's (2024) -sum_j (p_i B_j + p_j B_i)
+                        grad W_ij V_j on the pressure term, each B weighted toward the identity by
+                        det M as Ren et al. (2023) do. Both carry water waves at h = 1.3 spacings in
+                        their authors' runs (roadmap item 10). `momentumCorrectionAtWalls = False`
+                        leaves the fluid particles with a boundary particle in their support
+                        uncorrected, as Schulze et al. do. In pySurf's gate at h = 2 spacings
+                        'pairAverage' carries the solitary wave and no setting tried keeps still
+                        water at rest, so the scheme runs without it at h = 3.
     negativePressure    lets the fluid carry tension, where the scheme clamps the Tait pressure at
                         zero. The clamp suits the Shepard filter, whose free-surface densities read
                         low; with continuity density it leaves water near zero pressure, such as a
@@ -273,6 +287,16 @@ antiClumpingPower: int = 4
 # the dimensions: 0.31 at a flat free surface in 2D with the Wendland at h = 3 spacings, 0.19 in 3D;
 # a spray droplet with a few neighbors falls below it and keeps the uncorrected sum
 correctionFloor: float = 0.25
+
+# The momentum equation's corrections (`momentumMatrices`). The reverse form's weighting toward the
+# identity, B~ = (D^beta L + alpha I) / (alpha + D^beta) with D = det M: Ren et al. (2023) write
+# the determinant as B's, which would keep the full correction where the support thins, so D is
+# read here as M's, 1 at full support and falling toward 0 at a free surface; alpha is Zhang, Adams
+# and Hu's (2024) for free-surface flows, beta Ren et al.'s. The pair average falls back to the
+# uncorrected gradient where det((M_i + M_j) / 2) < correctionFloor^dims, a pair too thinly
+# supported to invert, which Schulze et al.'s kernel-sum weight alone does not prevent
+momentumCorrectionForms: tuple = ('none', 'pairAverage', 'reverse')
+reverseWeighting: tuple = (0.5, 2.0)        # (alpha, beta)
 freeSurfaceDivergence: dict = {2: 1.5, 3: 2.4}
 freeSurfaceLopsidedness: dict = {'cubicSpline': 0.3, 'wendlandC2': 0.4}
 
@@ -370,6 +394,12 @@ class SimulationConfig:
         or 'local', A h |v_i| dt with A = 2 (Skillen et al. 2013), so water at rest does not shift
     shiftingMach : float
         Ma in the reference size, the flow's largest speed over c0: 0.1 when c0 is ten wave speeds
+    shiftingAntiClumping : float
+        R, the anti-clumping weight in grad C (`shiftingFields`): Sun et al.'s (2017) 0.2, or 0 for
+        Lind et al.'s (2012) shift. With 0.2 and 'reference' shifting the gate's still tank fails at
+        h = 3 and 2 spacings (rms 9.8e-3 and 3.6e-1 after 20 sqrt(d/g), the water below the surface
+        shifted upward at a rate growing with depth, sinking beside the side walls); with 0 it
+        passes (7.3e-4 and 1.2e-4). Why the weight drives that shift is not established
     wallPressure : str
         How boundary particles get their pressure: 'continuity', their density integrated from the
         continuity equation like the fluid's (Crespo et al. 2007); or 'extrapolated', taken each
@@ -385,6 +415,18 @@ class SimulationConfig:
         Apply the kernel gradient correction (`correctionMatrices`) in the continuity equation, so
         a flow that stretches the water near a free surface, as under a steepening crest, does not
         read as compression there
+    momentumCorrection : str
+        'none', 'pairAverage' or 'reverse': the kernel gradient correction in the momentum
+        equation, in a form that conserves momentum (`momentumMatrices`, `pairAccelerations`).
+        Not on the compiled backend; the energy budget splits the uncorrected equation only. Not
+        validated: at h = 2 spacings 'pairAverage' passes the gate's solitary wave (0.67 and 0.53
+        percent lost at 32 and 64 particles per depth) and fails its still tank 60 times over, two
+        cells growing that sink beside the side walls; 'reverse' fails both (roadmap item 10)
+    momentumCorrectionAtWalls : bool
+        True corrects every fluid particle. False gives each fluid particle with a boundary
+        particle in its support the identity and a kernel sum of one, as the boundary takes, so
+        a pair of them takes the uncorrected gradient: Schulze et al. (2025, section 3.3) set the
+        matrix of "particles that have a boundary in their support" to the identity
     viscosityLimiter : bool
         Give the artificial viscosity each fluid pair's velocity difference less its linear part
         under a slope limiter (`limitedVelocityDifference`), so it damps the particles' noise and
@@ -432,9 +474,12 @@ class SimulationConfig:
     particleShifting: bool = False
     shiftingSpeed: str = 'reference'
     shiftingMach: float = 0.1
+    shiftingAntiClumping: float = antiClumpingWeight
     wallPressure: str = 'continuity'
     negativePressure: bool = False
     continuityCorrection: bool = False
+    momentumCorrection: str = 'none'
+    momentumCorrectionAtWalls: bool = True
     viscosityLimiter: bool = False
     turbulenceClosure: str = 'none'
     kinematicViscosity: float | None = None
@@ -686,6 +731,19 @@ def correctionMatrices(masses, densities: np.ndarray, i: np.ndarray, j: np.ndarr
 
     '''
 
+    matrices = momentMatrices(masses, densities, i, j, separation, kernelGradients)
+    dimensions = separation.shape[1]
+    corrections = np.broadcast_to(np.eye(dimensions), matrices.shape).copy()
+    applies = isFluid & (np.linalg.det(matrices) >= correctionFloor**dimensions)
+    corrections[applies] = np.linalg.inv(matrices[applies])
+
+    return corrections
+
+def momentMatrices(masses, densities: np.ndarray, i: np.ndarray, j: np.ndarray, separation: np.ndarray,
+                   kernelGradients: np.ndarray) -> np.ndarray:
+
+    '''M_i = sum_j V_j (x_j - x_i) (x) grad_i W_ij, V_j = m_j / rho_j, for every particle, shape (N, dim, dim).'''
+
     count, dimensions = len(densities), separation.shape[1]
     volumes = (masses if np.ndim(masses) else np.full(count, float(masses))) / np.asarray(densities)
     # Both members of a pair add -(x_i - x_j) (x) grad_i W_ij, weighted by the other's volume
@@ -698,11 +756,98 @@ def correctionMatrices(masses, densities: np.ndarray, i: np.ndarray, j: np.ndarr
             scatterAdd(column, j, volumes[i] * outer[:, a, b])
             matrices[:, a, b] = column
 
-    corrections = np.broadcast_to(np.eye(dimensions), matrices.shape).copy()
-    applies = isFluid & (np.linalg.det(matrices) >= correctionFloor**dimensions)
-    corrections[applies] = np.linalg.inv(matrices[applies])
+    return matrices
 
-    return corrections
+def momentumMatrices(masses, densities: np.ndarray, i: np.ndarray, j: np.ndarray, separation: np.ndarray,
+                     kernelGradients: np.ndarray, kernelValues: np.ndarray, selfValues: np.ndarray,
+                     isFluid: np.ndarray, form: str, weighting: tuple = reverseWeighting,
+                     atWalls: bool = True) -> tuple[np.ndarray, np.ndarray]:
+
+    '''
+
+    The per-particle matrices and kernel sums the corrected momentum equation takes
+    (`pairAccelerations`).
+
+    'pairAverage': each fluid particle's M_i (`momentMatrices`) and kernel sum
+    w_i = sum_j V_j W_ij, its own term included, for B_ij = ((w_i + w_j) / 2) ((M_i + M_j) / 2)^-1
+    (Zago et al. 2021, weighted as Schulze et al. 2025 do). w falls below one where the support
+    thins, at a free surface, and fades the correction there.
+
+    'reverse': each fluid particle's B~_i = (D^beta L_i + alpha I) / (alpha + D^beta), D = det M_i,
+    L_i = M_i^-1 where D >= `correctionFloor`^dims and the identity elsewhere (`correctionMatrices`),
+    for Zhang, Adams and Hu's (2024) reverse form weighted toward the identity as Ren et al.
+    (2023) do (`reverseWeighting`). Where the support is full and even, B~ = L = I.
+
+    Boundary particles take the identity and a kernel sum of one: the walls keep the uncorrected
+    gradient's share of a pair. Without `atWalls`, so do the fluid particles with a boundary
+    particle in their support (W_ij > 0), as Schulze et al. (2025) leave them uncorrected.
+
+    Parameters:
+    -----------
+    kernelValues : np.ndarray
+        W_ij for each pair
+    selfValues : np.ndarray
+        W(0, h_i) for each particle, its own term in w_i
+    form : str
+        'pairAverage' or 'reverse'
+    weighting : tuple
+        (alpha, beta) of the reverse form's weighting
+    atWalls : bool
+        Correct the fluid particles with a boundary particle in their support; False gives them
+        the identity and a kernel sum of one
+
+    Returns:
+    --------
+    tuple[np.ndarray, np.ndarray] : the matrices, shape (N, dim, dim), and the kernel sums, shape (N,)
+
+    '''
+
+    if form not in ('pairAverage', 'reverse'):
+        raise ValueError(f"Momentum correction '{form}' is not 'pairAverage' or 'reverse'.")
+    count, dimensions = len(densities), separation.shape[1]
+    volumes = (masses if np.ndim(masses) else np.full(count, float(masses))) / np.asarray(densities)
+    sums = volumes * selfValues
+    scatterAdd(sums, i, volumes[j] * kernelValues)
+    scatterAdd(sums, j, volumes[i] * kernelValues)
+    moments = momentMatrices(masses, densities, i, j, separation, kernelGradients)
+    identity = np.broadcast_to(np.eye(dimensions), moments.shape)
+    corrected = np.asarray(isFluid, dtype = bool).copy()
+    if not atWalls:
+        # A fluid particle with a boundary particle inside its support is treated as the boundary is
+        inSupport = np.asarray(kernelValues) > 0.0
+        corrected[i[inSupport & ~isFluid[j]]] = False
+        corrected[j[inSupport & ~isFluid[i]]] = False
+    if form == 'pairAverage':
+        matrices = np.where(corrected[:, None, None], moments, identity)
+    else:
+        alpha, beta = weighting
+        determinants = np.linalg.det(moments)
+        corrections = identity.copy()
+        applies = corrected & (determinants >= correctionFloor**dimensions)
+        corrections[applies] = np.linalg.inv(moments[applies])
+        weight = np.maximum(determinants, 0.0)**beta
+        matrices = (weight[:, None, None] * corrections + alpha * identity) / (alpha + weight)[:, None, None]
+        matrices[~corrected] = identity[~corrected]
+    sums = np.where(corrected, sums, 1.0)
+
+    return matrices, sums
+
+def pairMatrices(matrices: np.ndarray, sums: np.ndarray, i: np.ndarray, j: np.ndarray) -> np.ndarray:
+
+    '''
+
+    The pair average's B_ij = ((w_i + w_j) / 2) ((M_i + M_j) / 2)^-1 for each pair, the identity
+    where det((M_i + M_j) / 2) < `correctionFloor`^dims (`momentumMatrices`), shape (pairs, dim, dim).
+
+    '''
+
+    dimensions = matrices.shape[1]
+    mean = 0.5 * (matrices[i] + matrices[j])
+    result = np.broadcast_to(np.eye(dimensions), mean.shape).copy()
+    applies = np.linalg.det(mean) >= correctionFloor**dimensions
+    result[applies] = (0.5 * (sums[i] + sums[j]))[applies, None, None] * np.linalg.inv(mean[applies])
+
+    return result
 
 def renormalizedDensityGradient(masses, densities: np.ndarray, i: np.ndarray, j: np.ndarray, kernelGradients: np.ndarray,
                                 corrections: np.ndarray, isFluid: np.ndarray) -> np.ndarray:
@@ -838,8 +983,8 @@ def densityDiffusionRate(masses, densities: np.ndarray, i: np.ndarray, j: np.nda
     return rate
 
 def shiftingFields(masses, densities: np.ndarray, i: np.ndarray, j: np.ndarray, separation: np.ndarray,
-                   kernelValues: np.ndarray, kernelGradients: np.ndarray, count: int,
-                   spacingKernel: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+                   kernelValues: np.ndarray, kernelGradients: np.ndarray, count: int, spacingKernel: float,
+                   antiClumping: float = antiClumpingWeight) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
 
     '''
 
@@ -847,7 +992,7 @@ def shiftingFields(masses, densities: np.ndarray, i: np.ndarray, j: np.ndarray, 
     divergence and the density gradient, over every pair, boundary particles included so a wall is
     not a surface.
 
-        grad C_i    = sum_j V_j [1 + R (W_ij / W(dx))^n] grad W_ij      (R = 0.2, n = 4)
+        grad C_i    = sum_j V_j [1 + R (W_ij / W(dx))^n] grad W_ij      (R = 0.2 by default, n = 4)
         grad C0_i   = sum_j V_j grad W_ij
         div r_i     = -sum_j V_j r_ij . grad W_ij
         grad rho_i  = sum_j (rho_j - rho_i) V_j grad W_ij
@@ -874,6 +1019,9 @@ def shiftingFields(masses, densities: np.ndarray, i: np.ndarray, j: np.ndarray, 
         Number of particles
     spacingKernel : float
         W at the particle spacing, W(dx)
+    antiClumping : float
+        R, the anti-clumping weight: Sun et al.'s 0.2, or 0 for Lind et al.'s shift
+        (`SimulationConfig.shiftingAntiClumping`)
 
     Returns:
     --------
@@ -883,7 +1031,7 @@ def shiftingFields(masses, densities: np.ndarray, i: np.ndarray, j: np.ndarray, 
     '''
 
     volumes = (masses if np.ndim(masses) else np.full(count, masses)) / densities
-    weight = 1.0 + antiClumpingWeight * (kernelValues / spacingKernel)**antiClumpingPower
+    weight = 1.0 + antiClumping * (kernelValues / spacingKernel)**antiClumpingPower
     dimensions = separation.shape[1]
     gradient, plain = np.zeros((count, dimensions)), np.zeros((count, dimensions))
     scatterAdd(gradient, i, (volumes[j] * weight)[:, None] * kernelGradients)
@@ -1005,9 +1153,10 @@ def shiftedVelocityChange(masses, densities: np.ndarray, velocities: np.ndarray,
 
     over fluid pairs, so a wall's resting particles do not drag the velocity there. A shift moves a
     particle across the flow; without this it carries its old velocity to where the flow is
-    different, which diffuses momentum: the reference-sized shift without it takes 26 percent off
-    a solitary wave's height over 30 depths at 32 particles per depth, against 10 percent with no
-    shifting.
+    different, which diffuses momentum: in the GPU roadmap's phase 1, before the 'deltaSph' scheme
+    settled and with Sun et al.'s anti-clumping weight, the reference-sized shift without it took
+    26 percent off a solitary wave's height over 30 depths at 32 particles per depth, against 10
+    percent with no shifting.
 
     Parameters:
     -----------
@@ -1343,15 +1492,23 @@ def closureViscosity(relativeVelocity: np.ndarray, separation: np.ndarray, dista
 
 def pairAccelerations(masses: np.ndarray, densities: np.ndarray, pressures: np.ndarray, i: np.ndarray,
                       j: np.ndarray, kernelGradients: np.ndarray, viscosity: np.ndarray,
-                      count: int) -> np.ndarray:
+                      count: int, momentum: tuple | None = None) -> np.ndarray:
 
     '''
 
     Accelerations from the symmetric pressure gradient and the artificial viscosity [m/s^2].
 
     a_i = -sum_j m_j (p_i / rho_i^2 + p_j / rho_j^2 + Pi_ij) grad W_ij, with grad W_ij the
-    gradient with respect to particle i. Every pair applies equal and opposite forces m_i a_i and
-    m_j a_j, so total momentum is conserved to rounding.
+    gradient with respect to particle i. With `momentum` = (form, matrices, sums) from
+    `momentumMatrices`, the gradient takes the kernel gradient correction:
+
+        'pairAverage'   a_i = -sum_j m_j (p_i / rho_i^2 + p_j / rho_j^2 + Pi_ij) B_ij grad W_ij,
+                        B_ij from `pairMatrices`
+        'reverse'       a_i = -sum_j m_j [(p_i / rho_i^2) B~_j + (p_j / rho_j^2) B~_i] grad W_ij
+                              - sum_j m_j Pi_ij grad W_ij
+
+    In every form a pair applies equal and opposite forces m_i a_i and m_j a_j, so total momentum
+    is conserved to rounding.
 
     Parameters:
     -----------
@@ -1361,13 +1518,28 @@ def pairAccelerations(masses: np.ndarray, densities: np.ndarray, pressures: np.n
         Pi_ij for each pair
     count : int
         Number of particles
+    momentum : tuple | None
+        (form, matrices, sums) for the corrected forms; None for the uncorrected one
 
     '''
 
-    coefficient = -(pressures[i] / densities[i]**2 + pressures[j] / densities[j]**2 + viscosity)
+    own, other = pressures[i] / densities[i]**2, pressures[j] / densities[j]**2
+    if momentum is None:
+        # Each pair's force on i per unit m_i m_j; j takes its negative
+        force = -(own + other + viscosity)[:, None] * kernelGradients
+    else:
+        form, matrices, sums = momentum
+        if form == 'pairAverage':
+            corrected = np.einsum('pab,pb->pa', pairMatrices(matrices, sums, i, j), kernelGradients)
+            force = -(own + other + viscosity)[:, None] * corrected
+        elif form == 'reverse':
+            weighted = own[:, None, None] * matrices[j] + other[:, None, None] * matrices[i]
+            force = -np.einsum('pab,pb->pa', weighted, kernelGradients) - viscosity[:, None] * kernelGradients
+        else:
+            raise ValueError(f"Momentum correction '{form}' is not 'pairAverage' or 'reverse'.")
     accelerations = np.zeros((count, kernelGradients.shape[1]))
-    scatterAdd(accelerations, i, (_pairMass(masses, j) * coefficient)[:, None] * kernelGradients)
-    scatterAdd(accelerations, j, -(_pairMass(masses, i) * coefficient)[:, None] * kernelGradients)
+    scatterAdd(accelerations, i, np.reshape(_pairMass(masses, j), (-1, 1)) * force)
+    scatterAdd(accelerations, j, -np.reshape(_pairMass(masses, i), (-1, 1)) * force)
 
     return accelerations
 
@@ -1489,6 +1661,8 @@ class WcsphSolver:
             raise ValueError('The compiled backend has the cubic spline kernel only.')
         if config.shiftingSpeed not in ('reference', 'local'):
             raise ValueError(f"Shifting speed '{config.shiftingSpeed}' is not 'reference' or 'local'.")
+        if config.shiftingAntiClumping < 0.0:
+            raise ValueError(f'The anti-clumping weight {config.shiftingAntiClumping} is negative.')
         if config.densityDiffusion not in ('none', 'molteni', 'hydrostatic', 'antuono'):
             raise ValueError(f"Density diffusion '{config.densityDiffusion}' is not 'none', 'molteni', 'hydrostatic' "
                              "or 'antuono'.")
@@ -1496,6 +1670,8 @@ class WcsphSolver:
             raise ValueError(f"Wall pressure '{config.wallPressure}' is not 'continuity' or 'extrapolated'.")
         if config.turbulenceClosure not in ('none', 'deltaLes'):
             raise ValueError(f"Turbulence closure '{config.turbulenceClosure}' is not 'none' or 'deltaLes'.")
+        if config.momentumCorrection not in momentumCorrectionForms:
+            raise ValueError(f"Momentum correction '{config.momentumCorrection}' is not one of {momentumCorrectionForms}.")
         self._closure = config.turbulenceClosure == 'deltaLes'
         if self._closure and config.densityDiffusion == 'none':
             raise ValueError('The delta-LES-SPH closure sets the diffusive term\'s coefficient; it needs a densityDiffusion.')
@@ -1508,11 +1684,11 @@ class WcsphSolver:
             self._kinematicViscosity = constants.freshwaterKinematicViscosity if self._closure else 0.0
         self._pairViscosity = self._closure or self._kinematicViscosity > 0.0
         if (config.densityDiffusion != 'none' or config.particleShifting or config.wallPressure != 'continuity'
-                or config.negativePressure or config.continuityCorrection
+                or config.negativePressure or config.continuityCorrection or config.momentumCorrection != 'none'
                 or config.viscosityLimiter or self._pairViscosity) and config.backend == 'compiled':
             raise ValueError('The compiled backend has no density diffusion, particle shifting, extrapolated wall '
-                             'pressure, negative pressure, continuity correction, viscosity limiter, turbulence '
-                             'closure or physical viscosity; use the numpy or gpu backend.')
+                             'pressure, negative pressure, continuity or momentum correction, viscosity limiter, '
+                             'turbulence closure or physical viscosity; use the numpy or gpu backend.')
         self._compiled = config.backend == 'compiled'
         self._gpu = None
         if self._compiled:
@@ -1533,10 +1709,11 @@ class WcsphSolver:
             self._gpu.setDiffusion(config.densityDiffusion, config.diffusionDelta, self._speedOfSound,
                                    config.referenceDensity, self._gravity)
             self._gpu.setShifting(config.particleShifting, config.shiftingMach, config.particleSpacing,
-                                  self._speedOfSound, config.shiftingSpeed == 'local')
+                                  self._speedOfSound, config.shiftingSpeed == 'local', config.shiftingAntiClumping)
             self._gpu.setWallPressure(config.wallPressure == 'extrapolated')
             self._gpu.setNegativePressure(config.negativePressure)
             self._gpu.setContinuityCorrection(config.continuityCorrection)
+            self._gpu.setMomentumCorrection(config.momentumCorrection, config.momentumCorrectionAtWalls)
             self._gpu.setViscosityLimiter(config.viscosityLimiter)
             self._gpu.setClosure(self._closure, self._speedOfSound, config.referenceDensity, self._kinematicViscosity)
 
@@ -1667,8 +1844,17 @@ class WcsphSolver:
                                                       pairLength, self._speedOfSound, config.referenceDensity,
                                                       alphas[fi], alphas[fj], self._kinematicViscosity)
 
+        momentum = None
+        if config.momentumCorrection != 'none':
+            # From the densities the pressures came from, the boundary's set by its pressure above
+            lengths = config.smoothingLength if p.lengths is None else p.lengths
+            selfValues = self._kernel.evaluateBatch(np.zeros(p.nParticles), lengths)
+            momentum = (config.momentumCorrection,
+                        *momentumMatrices(self._masses, p.densities, i, j, self._separation, gradients,
+                                          self._kernelValues, selfValues, p.isFluid, config.momentumCorrection,
+                                          atWalls = config.momentumCorrectionAtWalls))
         accelerations = pairAccelerations(self._masses, p.densities, p.pressures, i, j, gradients,
-                                          viscosity, p.nParticles)
+                                          viscosity, p.nParticles, momentum)
         accelerations[p.isFluid] += np.asarray(config.gravity)
         accelerations[~p.isFluid] = 0.0
         p.accelerations = accelerations
@@ -1795,7 +1981,8 @@ class WcsphSolver:
         if config.particleShifting:
             fields = shiftingFields(self._masses, p.densities, i, j, self._separation, self._kernelValues,
                                     self._kernelGradients, p.nParticles,
-                                    self._kernel.evaluate(config.particleSpacing, config.smoothingLength))
+                                    self._kernel.evaluate(config.particleSpacing, config.smoothingLength),
+                                    config.shiftingAntiClumping)
             shift, densityChange = shiftingDisplacement(*fields, i, j, self._kernelValues, fluid,
                                                         self._shiftingSize(timeStep), config.smoothingLength,
                                                         config.kernelType)
@@ -2163,12 +2350,16 @@ class WcsphSolver:
 
         Raises:
         -------
-        ValueError : On the compiled backend.
+        ValueError : On the compiled backend, or with a momentum correction, whose pressure work
+            the budget's terms do not split.
 
         '''
 
         if enabled and self._compiled:
             raise ValueError('The compiled backend has no energy budget; use the numpy or gpu backend.')
+        if enabled and self._config.momentumCorrection != 'none':
+            raise ValueError('The energy budget splits the uncorrected momentum equation; '
+                             f"momentumCorrection is '{self._config.momentumCorrection}'.")
         self._energy = zeroBudget() if enabled else None
         if self._gpu is not None:
             self._gpu.setEnergyBudget(enabled)

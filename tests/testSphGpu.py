@@ -532,6 +532,34 @@ def testDeviceStepsFollowHostStepsWithTheViscosityLimiter():
     assert deviceParticles.positions == pytest.approx(hostParticles.positions, abs = 1e-7)
     assert deviceParticles.velocities == pytest.approx(hostParticles.velocities, abs = 1e-4)
 
+def testDeviceStepsFollowHostStepsWithTheViscosityLimiterAndShifting():
+
+    # The limiter's velocity gradients (mat33) and the shift's concentration gradients (vec3) keep separate arrays
+    host, hostParticles, _ = sloshingSolver('gpu', viscosityLimiter = True, particleShifting = True)
+    for _ in range(60):
+        host.step()
+    device, deviceParticles, _ = sloshingSolver('gpu', viscosityLimiter = True, particleShifting = True)
+    device.advance(1.0, maxSteps = 60)
+
+    assert device.time == pytest.approx(host.time, rel = 1e-5)
+    assert deviceParticles.positions == pytest.approx(hostParticles.positions, abs = 1e-7)
+    assert deviceParticles.velocities == pytest.approx(hostParticles.velocities, abs = 1e-4)
+
+def testTheArraySolverFollowsTheGpuSolverWithoutTheAntiClumpingWeight():
+
+    # R = 0 reaches the device: the numpy and device shifts agree, and differ from the device's with R = 0.2
+    reference, referenceParticles, _ = sloshingSolver('numpy', particleShifting = True, shiftingAntiClumping = 0.0)
+    for _ in range(30):
+        reference.step()
+    device, deviceParticles, _ = sloshingSolver('gpu', particleShifting = True, shiftingAntiClumping = 0.0)
+    device.advance(1.0, maxSteps = 30)
+    weighted, weightedParticles, _ = sloshingSolver('gpu', particleShifting = True)
+    weighted.advance(1.0, maxSteps = 30)
+
+    assert device.time == pytest.approx(reference.time, rel = 1e-4)
+    assert deviceParticles.positions == pytest.approx(referenceParticles.positions, abs = 1e-6)
+    assert np.abs(weightedParticles.positions - deviceParticles.positions).max() > 1e-5
+
 def testTheArraySolverFollowsTheGpuSolverWithTheViscosityLimiter():
 
     # The numpy solver's limited term, boundary pairs left whole, against the device's over 30 steps

@@ -20,9 +20,26 @@ and reorders the fluid's state in the GPU hash grid's cell order after each (`Wc
 the same criterion applies. Recorded sorted (2026-11-23): at 60 particles per depth the rms reaches
 6.1e-4 and the fastest 2.7e-3: passes.
 
-    python stillTank.py <ppd> [--sorted]
+Narrower kernels and particle shifting (particle methods roadmap, item 10) take the options
+`solitaryWave.py` describes. Recorded at 60 particles per depth (2026-11-28 and 29), worst rms and
+fastest after 20 sqrt(d/g):
 
-Writes results/stillTank_<ppd>[_sorted].json.
+- Uncorrected, at h = 2 spacings 8.5e-5 and 5.3e-4, at h = 1.5 5.2e-4 and 4.7e-3: pass.
+- With the momentum correction every run fails. At h = 2, 'pairAverage' 6.1e-2 and 2.1e-1,
+  'reverse' 4.8e-4 and 1.02e-2; 'pairAverage' with 'local' or 'reference' shifting 3.9e-2 and
+  3.2e-1 (R = 0.2), 3.7e-2 and 1.1e-2 (R = 0); with the walls uncorrected 7.3e-2. At h = 1.5,
+  'pairAverage' 8.3e-2, 'reverse' 6.3e-2. In each corrected tank two cells grow, mirrored about
+  the middle, the water sinking beside the side walls.
+- 'reference' shifting without the correction: with Sun et al.'s R = 0.2 it fails at h = 3 (9.8e-3
+  and 5.9e-2) and h = 2 (3.6e-1 and 3.0); with R = 0 it passes (7.3e-4 and 2.5e-3; 1.2e-4 and
+  1.9e-3).
+
+    python stillTank.py <ppd> [--sorted] [--densityDiffusion antuono] [--smoothingLengthRatio h]
+        [--momentumCorrection pairAverage|reverse] [--momentumWalls uncorrected]
+        [--shifting reference|local] [--antiClumping R]
+
+Writes results/stillTank_<ppd>[_sorted].json; an option other than the scheme's adds to the name
+as in `solitaryWave.py`.
 
 Sean Bowman [11/19/2026]
 
@@ -30,6 +47,7 @@ Sean Bowman [11/19/2026]
 
 import argparse
 import math
+import time
 
 import numpy as np
 
@@ -41,7 +59,10 @@ from pysurf.sphSolver import WcsphSolver
 from pysurf.WaterSim.scenarios import sloshingTank
 from pysurf.WaterSim.scenarios.sloshingTank import SloshingTankConfig, createSloshingTank
 
-def main(ppd: int, ordered: bool = False, densityDiffusion: str = 'hydrostatic') -> dict:
+def main(ppd: int, ordered: bool = False, densityDiffusion: str = 'hydrostatic',
+         smoothingLengthRatio: float = common.schemeSmoothingLengthRatio, momentumCorrection: str = 'none',
+         shifting: str = 'none', antiClumping: float = common.antiClumpingWeight,
+         momentumWalls: str = 'corrected') -> dict:
 
     '''Run the tank at `ppd` particles per depth and report it against the criterion.'''
 
@@ -52,18 +73,22 @@ def main(ppd: int, ordered: bool = False, densityDiffusion: str = 'hydrostatic')
                               particleSpacing = spacing)
     config, particles, boundary = createSloshingTank(tank)
     config.maxTimeStep = 1e-3
-    config.kernelType, config.smoothingLengthRatio = 'wendlandC2', 3.0
+    config.kernelType, config.smoothingLengthRatio = 'wendlandC2', smoothingLengthRatio
     config.densityDiffusion = densityDiffusion
     config.densityFilterInterval = 0
     config.xsphEpsilon = 0.0
     config.alphaViscosity = 0.01
     config.wallPressure = 'extrapolated'
     config.continuityCorrection = True
+    config.momentumCorrection = momentumCorrection
+    config.momentumCorrectionAtWalls = momentumWalls == 'corrected'
     config.densityFloor = 0.9
-    config.particleShifting = False
+    for field, value in common.shiftingSettings(shifting, antiClumping).items():
+        setattr(config, field, value)
     config.backend = 'gpu'
     solver = WcsphSolver(config, boundary = boundary)
     solver.initialize(particles)
+    started = time.perf_counter()
     scale, speedScale = math.sqrt(depth / constants.gravity), math.sqrt(constants.gravity * depth)
     fluid = particles.isFluid
     worstFastest = worstRms = 0.0
@@ -82,11 +107,20 @@ def main(ppd: int, ordered: bool = False, densityDiffusion: str = 'hydrostatic')
             worstFastest, worstRms = max(worstFastest, float(speeds.max())), max(worstRms, rms)
         print(f'  t {target:4.0f} sqrt(d/g): rms {rms:.1e}, fastest {speeds.max():.1e} sqrt(g d)', flush = True)
     passes = worstRms < 1e-3 and worstFastest < 1e-2
-    print(f'{ppd} ppd from 20 sqrt(d/g) on: rms up to {worstRms:.1e}, fastest {worstFastest:.1e} sqrt(g d) '
-          f'(limits 1e-3 and 1e-2): {verdict(passes)}; {particles.nFluid} particles', flush = True)
-    record = {'case': 'stillTank', 'particlesPerDepth': ppd, 'sorted': ordered, 'densityDiffusion': densityDiffusion, 'fluidParticles': int(particles.nFluid), 'readings': readings,
+    wall = time.perf_counter() - started
+    print(f'{ppd} ppd, h {smoothingLengthRatio:g} spacings, momentum correction {momentumCorrection} (walls {momentumWalls}), shifting {shifting} (R {antiClumping:g}), '
+          f'from 20 sqrt(d/g) on: rms up to {worstRms:.1e}, fastest '
+          f'{worstFastest:.1e} sqrt(g d) (limits 1e-3 and 1e-2): {verdict(passes)}; {particles.nFluid} particles, '
+          f'{wall:.0f} s', flush = True)
+    record = {'case': 'stillTank', 'particlesPerDepth': ppd, 'sorted': ordered, 'densityDiffusion': densityDiffusion,
+              'smoothingLengthRatio': smoothingLengthRatio, 'momentumCorrection': momentumCorrection,
+              'momentumWalls': momentumWalls,
+              'shifting': shifting, 'shiftingAntiClumping': antiClumping, 'fluidParticles': int(particles.nFluid),
+              'wallClockSeconds': wall, 'readings': readings,
               'verdict': {'worstRms': worstRms, 'worstFastest': worstFastest, 'passes': passes}}
-    writeResult(f'stillTank_{ppd}' + ('_sorted' if ordered else '') + common.diffusionSuffix(densityDiffusion), record)
+    writeResult(f'stillTank_{ppd}' + ('_sorted' if ordered else '') + common.diffusionSuffix(densityDiffusion)
+                + common.smoothingSuffix(smoothingLengthRatio) + common.momentumSuffix(momentumCorrection, momentumWalls)
+                + common.shiftingSuffix(shifting, antiClumping), record)
     return record
 
 if __name__ == '__main__':
@@ -94,5 +128,9 @@ if __name__ == '__main__':
     parser.add_argument('ppd', type = int, help = 'particles per depth')
     parser.add_argument('--sorted', action = 'store_true', help = 'reorder the fluid in cell order every 0.1 sqrt(d/g)')
     common.addDiffusionArgument(parser)
+    common.addSmoothingArgument(parser)
+    common.addMomentumArgument(parser)
+    common.addShiftingArgument(parser)
     arguments = parser.parse_args()
-    main(arguments.ppd, arguments.sorted, arguments.densityDiffusion)
+    main(arguments.ppd, arguments.sorted, arguments.densityDiffusion, arguments.smoothingLengthRatio,
+         arguments.momentumCorrection, arguments.shifting, arguments.antiClumping, arguments.momentumWalls)

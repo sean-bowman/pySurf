@@ -23,6 +23,7 @@ repoRoot = here.parents[1]
 sys.path.insert(0, str(repoRoot / 'src'))
 
 from pysurf import constants
+from pysurf.sphSolver import antiClumpingWeight
 
 resultsDir = Path(os.environ.get('PYSURF_VALIDATION_RESULTS', here / 'results'))
 referenceDir = here / 'reference'
@@ -97,6 +98,65 @@ def correctionSuffix(off: bool) -> str:
     '''The ending a record's name takes for a run without the continuity correction.'''
 
     return '_noCorrection' if off else ''
+
+schemeSmoothingLengthRatio = 3.0        # [-] the scheme's h in particle spacings
+
+def addSmoothingArgument(parser) -> None:
+
+    '''The --smoothingLengthRatio option of the gate scripts: h in particle spacings (roadmap item 10).'''
+
+    parser.add_argument('--smoothingLengthRatio', type = float, default = schemeSmoothingLengthRatio,
+                        help = "the kernel's smoothing length in particle spacings; the scheme's is 3")
+
+def smoothingSuffix(ratio: float) -> str:
+
+    '''The ending a record's name takes for a smoothing length other than the scheme's.'''
+
+    return '' if ratio == schemeSmoothingLengthRatio else f'_h{ratio:g}'
+
+def addMomentumArgument(parser) -> None:
+
+    '''The --momentumCorrection option of the gate scripts: the kernel gradient correction in the momentum equation (roadmap item 10).'''
+
+    parser.add_argument('--momentumCorrection', choices = ('none', 'pairAverage', 'reverse'), default = 'none',
+                        help = "the momentum equation's kernel gradient correction: 'none' (the scheme's), "
+                               "Zago et al.'s 'pairAverage' or Zhang et al.'s 'reverse' form")
+    parser.add_argument('--momentumWalls', choices = ('corrected', 'uncorrected'), default = 'corrected',
+                        help = 'whether the fluid particles with a boundary particle in their support take the '
+                               "momentum correction; 'uncorrected' as Schulze et al. (2025)")
+
+def momentumSuffix(form: str, walls: str = 'corrected') -> str:
+
+    '''The ending a record's name takes for a momentum correction.'''
+
+    if form == 'none':
+        return ''
+    return f'_{form}' + ('' if walls == 'corrected' else '_wallsUncorrected')
+
+def addShiftingArgument(parser) -> None:
+
+    '''The --shifting option of the gate scripts: particle shifting and what sets its size (roadmap item 10).'''
+
+    parser.add_argument('--shifting', choices = ('none', 'reference', 'local'), default = 'none',
+                        help = "particle shifting: 'none' (the scheme's), 'reference' (Sun et al.'s size, CFL Ma (2h)^2) "
+                               "or 'local' (Skillen et al.'s, A h |v| dt)")
+    parser.add_argument('--antiClumping', type = float, default = antiClumpingWeight,
+                        help = "the shift's anti-clumping weight R: Sun et al.'s 0.2 (the default), or 0 for Lind et al.'s shift")
+
+def shiftingSettings(size: str, antiClumping: float = antiClumpingWeight) -> dict:
+
+    '''The SimulationConfig fields for a --shifting choice and its anti-clumping weight.'''
+
+    return {'particleShifting': size != 'none', 'shiftingSpeed': 'reference' if size == 'none' else size,
+            'shiftingAntiClumping': antiClumping}
+
+def shiftingSuffix(size: str, antiClumping: float = antiClumpingWeight) -> str:
+
+    '''The ending a record's name takes for particle shifting, with R when it is not Sun et al.'s.'''
+
+    if size == 'none':
+        return ''
+    return f'_shift{size.capitalize()}' + ('' if antiClumping == antiClumpingWeight else f'_R{antiClumping:g}')
 
 def writeResult(name: str, record: dict) -> Path:
 

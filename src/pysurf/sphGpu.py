@@ -92,7 +92,8 @@ from pysurf.sphBoundaries import BedBoundary, ContainerBoundary, HeightFieldBoun
 from pysurf.sphEnergy import deviceTerms, secantThreshold
 from pysurf.sphSolver import (antiClumpingPower, antiClumpingWeight, closureCap, closureDiffusion, closureFilterRatio,
                               closureSmagorinsky, correctionFloor, freeSurfaceDivergence, freeSurfaceLopsidedness,
-                              limiterCloseDistance, limiterFoldWidth, localShiftingCoefficient, surfaceGradient)
+                              limiterCloseDistance, limiterFoldWidth, localShiftingCoefficient, momentumCorrectionForms,
+                              reverseWeighting, surfaceGradient)
 
 wp.config.quiet = True
 
@@ -114,10 +115,12 @@ layout = {'positions': wp.vec3d, 'velocities64': wp.vec3d, 'densities64': wp.flo
           'lows': wp.vec3, 'velocities': wp.vec3, 'densities': float, 'deviations': float, 'pressures': float,
           'masses': float, 'lengths': float, 'fluid': wp.uint8, 'accelerations': wp.vec3, 'vector': wp.vec3,
           'scalar': float}
-# The shifting fields, about 68 bytes a particle more, made only for a run that shifts
-shiftingLayout = {'gradients': wp.vec3, 'normals': wp.vec3, 'divergence': float, 'densityGradients': wp.vec3,
+# The shifting fields, about 68 bytes a particle more, made only for a run that shifts. grad C has its
+# own name: 'gradients' holds the velocity gradients (mat33) of the viscosity limiter and the closure
+shiftingLayout = {'concentrationGradients': wp.vec3, 'normals': wp.vec3, 'divergence': float, 'densityGradients': wp.vec3,
                   'shifts': wp.vec3, 'densityChanges': float, 'velocityChanges': wp.vec3}
 diffusionModes = {'none': 0, 'molteni': 1, 'hydrostatic': 2, 'antuono': 3}
+momentumModes = {form: mode for mode, form in enumerate(momentumCorrectionForms)}   # none 0, pairAverage 1, reverse 2
 
 def budgetLayout(capacity: int) -> dict:
 
@@ -309,12 +312,17 @@ def accelerationKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows:
                        soundSpeed: float, alpha: float, boundaryFactor: float, gravity: wp.vec3,
                        gradients: wp.array(dtype = wp.mat33), limited: int, closure: int,
                        eddyAlphas: wp.array(dtype = float), referenceDensity: float, waterTerm: float,
-                       result: wp.array(dtype = wp.vec3), budget: int, parts: wp.array2d(dtype = wp.vec3)):
+                       momentum: int, momentumMatrices: wp.array(dtype = wp.mat33), kernelSums: wp.array(dtype = float),
+                       pairFloor: float, result: wp.array(dtype = wp.vec3), budget: int,
+                       parts: wp.array2d(dtype = wp.vec3)):
 
     '''
 
     a_i = -sum_j m_j (p_i / rho_i^2 + p_j / rho_j^2 + Pi_ij) grad W_ij + g on the fluid, zero on the
-    boundary, each pair at h_ij = (h_i + h_j) / 2. With `limited`, a fluid pair's Pi_ij takes its
+    boundary, each pair at h_ij = (h_i + h_j) / 2. With `momentum` 1 or 2 the gradient takes the
+    pair average or the reverse form of the kernel gradient correction, from `momentumMatrices` and
+    `kernelSums` (`momentumMatrixKernel`; `sphSolver.pairAccelerations`), the pair average falling
+    back to grad W_ij where det((M_i + M_j) / 2) < `pairFloor`. With `limited`, a fluid pair's Pi_ij takes its
     velocity difference less its linear part from the velocity `gradients`
     (`sphSolver.limitedVelocityDifference`) and acts where both differences approach. With `closure`
     1, every fluid pair's Pi_ij adds the physical viscosity's term (`sphSolver.closureViscosity` with
@@ -343,6 +351,12 @@ def accelerationKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows:
     alphaI = float(0.0)
     if closure == 2:
         alphaI = eddyAlphas[i]
+    identity = wp.identity(n = 3, dtype = float)
+    matrixI = identity
+    sumI = float(1.0)
+    if momentum != 0:
+        matrixI = momentumMatrices[i]
+        sumI = kernelSums[i]
     total = wp.vec3(0.0, 0.0, 0.0)
     pressureFluid = wp.vec3(0.0, 0.0, 0.0)
     viscosityFluid = wp.vec3(0.0, 0.0, 0.0)
@@ -396,12 +410,25 @@ def accelerationKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows:
                         mean = 2.0 * alphaI * alphaJ / both
                 viscosity += -(waterTerm / h + mean) * soundSpeed * h * referenceDensity * plain \
                     / (r * r * densityI * densityJ)
-            coefficient = -(own + pressures[j] / (densityJ * densityJ) + viscosity) * masses[j]
             slope = kernelSlope(r, h, normalization(sigmaUnit, h, dims), kind)
-            total += coefficient * slope / r * d
+            # The uncorrected sum keeps its own arithmetic, so its float32 rounding is unchanged
+            pressurePart = -(own + pressures[j] / (densityJ * densityJ)) * masses[j] * slope / r * d
+            viscousPart = -viscosity * masses[j] * slope / r * d
+            if momentum == 0:
+                coefficient = -(own + pressures[j] / (densityJ * densityJ) + viscosity) * masses[j]
+                total += coefficient * slope / r * d
+            else:
+                if momentum == 1:
+                    meanMatrix = 0.5 * (matrixI + momentumMatrices[j])
+                    if wp.determinant(meanMatrix) >= pairFloor:
+                        pairMatrix = (0.5 * (sumI + kernelSums[j])) * wp.inverse(meanMatrix)
+                        pressurePart = pairMatrix * pressurePart
+                        viscousPart = pairMatrix * viscousPart
+                else:
+                    other = pressures[j] / (densityJ * densityJ)
+                    pressurePart = -masses[j] * ((own * momentumMatrices[j] + other * matrixI) * (slope / r * d))
+                total += pressurePart + viscousPart
             if budget != 0:
-                pressurePart = -(own + pressures[j] / (densityJ * densityJ)) * masses[j] * slope / r * d
-                viscousPart = -viscosity * masses[j] * slope / r * d
                 if fluid[j] != wp.uint8(0):
                     pressureFluid += pressurePart
                     viscosityFluid += viscousPart
@@ -641,6 +668,76 @@ def correctionKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows: w
         result[i] = wp.inverse(total)
     else:
         result[i] = identity
+
+@wp.kernel
+def momentumMatrixKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows: wp.array(dtype = wp.vec3),
+                         precise: int, period: float, kind: int, masses: wp.array(dtype = float),
+                         densities: wp.array(dtype = float), fluid: wp.array(dtype = wp.uint8),
+                         lengths: wp.array(dtype = float), maxLength: float, sigmaUnit: float, dims: int,
+                         planar: int, floor: float, mode: int, atWalls: int, alpha: float, beta: float,
+                         matrices: wp.array(dtype = wp.mat33), sums: wp.array(dtype = float)):
+
+    '''
+
+    `sphSolver.momentumMatrices`: with `mode` 1, each fluid particle's M_i and kernel sum
+    w_i = sum_j V_j W_ij, its own term included; with 2, B~_i = (D^beta L_i + alpha I) / (alpha + D^beta),
+    D = det M_i, L_i = M_i^-1 where D >= `floor` and the identity elsewhere. The boundary takes the
+    identity and a sum of one, and with `atWalls` 0 so does a fluid particle with a boundary particle
+    in its support. In 2D (`planar`) M's unused third axis carries a one.
+
+    '''
+
+    i = wp.hash_grid_point_id(grid, wp.tid())
+    identity = wp.identity(n = 3, dtype = float)
+    if fluid[i] == wp.uint8(0):
+        matrices[i] = identity
+        sums[i] = 1.0
+        return
+    lengthI = lengths[i]
+    reach = lengthI + maxLength
+    limit = candidateMargin * reach * reach
+    pointI = points[i]
+    lowI = lows[i]
+    total = wp.mat33(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    kernelSum = masses[i] / densities[i] * kernelValue(0.0, lengthI, normalization(sigmaUnit, lengthI, dims), kind)
+    besideWall = int(0)
+    for image in range(imageCount(pointI, period, reach)):
+        offset = wp.vec3(0.0, imageShift(pointI, period, image), 0.0)
+        origin = pointI + offset
+        query = wp.hash_grid_query(grid, origin, reach)
+        j = int(0)
+        while wp.hash_grid_query_next(query, j):
+            pointJ = points[j]
+            coarse = origin - pointJ
+            if wp.dot(coarse, coarse) >= limit or j == i:
+                continue
+            d = separation(coarse, pointI, pointJ, lowI, lows[j], offset, precise)
+            r = wp.length(d)
+            h = 0.5 * (lengthI + lengths[j])
+            if r >= 2.0 * h or r < 1.0e-12:
+                continue
+            if fluid[j] == wp.uint8(0):
+                besideWall = 1
+            sigma = normalization(sigmaUnit, h, dims)
+            volume = masses[j] / densities[j]
+            total += (-volume * kernelSlope(r, h, sigma, kind) / r) * wp.outer(d, d)
+            kernelSum += volume * kernelValue(r, h, sigma, kind)
+    if atWalls == 0 and besideWall != 0:
+        matrices[i] = identity
+        sums[i] = 1.0
+        return
+    if planar != 0:
+        total += wp.mat33(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+    sums[i] = kernelSum
+    if mode == 1:
+        matrices[i] = total
+    else:
+        determinant = wp.determinant(total)
+        correction = identity
+        if determinant >= floor:
+            correction = wp.inverse(total)
+        weight = wp.pow(wp.max(determinant, 0.0), beta)
+        matrices[i] = (weight * correction + alpha * identity) / (alpha + weight)
 
 @wp.kernel
 def velocityGradientKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows: wp.array(dtype = wp.vec3),
@@ -1555,6 +1652,8 @@ class PairSums:
         self.extrapolateWalls = False
         self.negativePressure = False
         self.correctContinuity = False
+        self.momentumMode = 0                                            # momentumModes
+        self.momentumAtWalls = True                                      # correct beside the walls too
         self.limitViscosity = False
         self.closure = {'enabled': False, 'mode': 0, 'soundSpeed': 1.0, 'referenceDensity': 1000.0, 'waterTerm': 0.0}
         self.trackEnergy = False
@@ -1581,6 +1680,9 @@ class PairSums:
         fields = {**layout, **shiftingLayout} if self.shifting['enabled'] else dict(layout)
         if self.needsCorrections:
             fields['corrections'] = wp.mat33
+        if self.momentumMode:
+            fields['momentumMatrices'] = wp.mat33
+            fields['kernelSums'] = float
         if self.renormalizedDiffusion:
             fields['densityGradients'] = wp.vec3
         if self.needsVelocityGradients:
@@ -1707,6 +1809,54 @@ class PairSums:
         self.correctContinuity = bool(enabled)
         if enabled:
             self._allocate('corrections', wp.mat33)
+
+    def setMomentumCorrection(self, form: str, atWalls: bool = True) -> None:
+
+        '''
+        The momentum equation's kernel gradient correction: 'none', 'pairAverage' or 'reverse' (`sphSolver.pairAccelerations`);
+        without `atWalls` the fluid particles with a boundary particle in their support stay uncorrected
+        (`sphSolver.SimulationConfig.momentumCorrectionAtWalls`).
+        '''
+
+        if form not in momentumModes:
+            raise ValueError(f"Momentum correction '{form}' is not one of {tuple(momentumModes)}.")
+        self.momentumMode = momentumModes[form]
+        self.momentumAtWalls = bool(atWalls)
+        if self.momentumMode:
+            self._allocate('momentumMatrices', wp.mat33)
+            self._allocate('kernelSums', float)
+
+    def _momentumMatrices(self) -> None:
+
+        '''This step's momentum matrices and kernel sums, from the float32 densities on the device, if the correction is on.'''
+
+        if not self.momentumMode:
+            return
+        d = self._device
+        alpha, beta = reverseWeighting
+        self._launch(momentumMatrixKernel, self._geometry + [d['masses'], d['densities'], d['fluid']] + self._lengthInputs
+                     + [1 if self.dimensions == 2 else 0, correctionFloor**self.dimensions, self.momentumMode,
+                        1 if self.momentumAtWalls else 0, alpha, beta, d['momentumMatrices'], d['kernelSums']])
+
+    @property
+    def _momentumInputs(self) -> list:
+        '''The acceleration kernel's momentum correction arguments.'''
+        d = self._device
+        if not self.momentumMode:
+            return [0, self._noCorrections, self._noScalars, 0.0]
+        return [self.momentumMode, d['momentumMatrices'], d['kernelSums'], correctionFloor**self.dimensions]
+
+    def momentumMatrices(self, densities: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+
+        '''The momentum matrices and kernel sums at the current positions (`sphSolver.momentumMatrices`), shapes (N, dim, dim) and (N,).'''
+
+        if not self.momentumMode:
+            raise ValueError('The momentum correction is off.')
+        self._upload('densities', densities)
+        self._momentumMatrices()
+        dim = self.dimensions
+        return (self._device['momentumMatrices'].numpy()[:self.count, :dim, :dim].astype(float),
+                self._device['kernelSums'].numpy()[:self.count].astype(float))
 
     def _velocityGradients(self) -> None:
 
@@ -1929,7 +2079,8 @@ class PairSums:
 
         self.negativePressure = bool(enabled)
 
-    def setShifting(self, enabled: bool, mach: float, spacing: float, soundSpeed: float, local: bool = False) -> None:
+    def setShifting(self, enabled: bool, mach: float, spacing: float, soundSpeed: float, local: bool = False,
+                    antiClumping: float = antiClumpingWeight) -> None:
 
         '''
 
@@ -1947,10 +2098,12 @@ class PairSums:
             c0, for the step's Courant number c0 dt / h [m/s]
         local : bool
             Size each particle's shift by its own speed, A h |v_i| dt, rather than CFL Ma (2h)^2
+        antiClumping : float
+            R, the anti-clumping weight in grad C: Sun et al.'s 0.2, or 0 for Lind et al.'s shift
 
         '''
 
-        self.shifting = {'enabled': bool(enabled), 'mach': float(mach),
+        self.shifting = {'enabled': bool(enabled), 'mach': float(mach), 'antiClumping': float(antiClumping),
                          'spacingKernel': hostKernelValue(self.kernelType, spacing, self.smoothingLength,
                                                           self.dimensions),
                          'soundSpeed': float(soundSpeed), 'threshold': freeSurfaceDivergence[self.dimensions],
@@ -1974,9 +2127,9 @@ class PairSums:
             raise ValueError('The device anti-clumping weight is written for the power 4.')
         self._launch(shiftingFieldsKernel, self._geometry + [
             d['densities'], d['deviations'], d['masses'], d['fluid'], h, self.sigma, shifting['spacingKernel'],
-            antiClumpingWeight, freeSurfaceLopsidedness[self.kernelType], d['gradients'], d['normals'], d['divergence'],
-            d['densityGradients']])
-        self._launch(shiftKernel, self._geometry + [d['fluid'], d['divergence'], d['gradients'], d['normals'],
+            shifting['antiClumping'], freeSurfaceLopsidedness[self.kernelType], d['concentrationGradients'], d['normals'],
+            d['divergence'], d['densityGradients']])
+        self._launch(shiftKernel, self._geometry + [d['fluid'], d['divergence'], d['concentrationGradients'], d['normals'],
                                                     d['densityGradients'], d['velocities'], d['densities'],
                                                     d['masses'], h, self.sigma, shifting['threshold'], surfaceGradient,
                                                     size, 1 if shifting['local'] else 0, d['shifts'],
@@ -2057,9 +2210,11 @@ class PairSums:
         uploaded = [self._upload('velocities', velocities), self._upload('densities', densities),
                     self._upload('pressures', pressures)]
         self._viscousGradients()
+        self._momentumMatrices()
         self._launch(accelerationKernel, self._geometry + uploaded + [self._device['masses'], self._device['fluid']]
                      + self._lengthInputs + [soundSpeed, alpha, boundaryViscosityFactor, wp.vec3(*g)]
-                     + self._viscosityInputs + [self._device['vector'], 0, self._noBudget['accelerationParts']])
+                     + self._viscosityInputs + self._momentumInputs
+                     + [self._device['vector'], 0, self._noBudget['accelerationParts']])
 
         return self._download('vector')
 
@@ -2267,10 +2422,12 @@ class PairSums:
                          + self._lengthInputs + [physics['gravity'], physics['referenceDensity'], physics['stiffness'],
                                                  d['densities64']])
         self._viscousGradients()
+        self._momentumMatrices()
         self._launch(accelerationKernel, self._geometry + [d['velocities'], d['densities'], d['pressures'], d['masses'],
                                                            d['fluid']] + self._lengthInputs + [
             physics['soundSpeed'], physics['alpha'], physics['boundaryViscosityFactor'], physics['gravity']]
-                     + self._viscosityInputs + [d['accelerations'], int(self.trackEnergy), budget['accelerationParts']])
+                     + self._viscosityInputs + self._momentumInputs
+                     + [d['accelerations'], int(self.trackEnergy), budget['accelerationParts']])
         self._maxima.zero_()
         self._launch(fluidMaxima, [d['velocities64'], d['accelerations'], d['fluid'], self._maxima])
         maxima = self._maxima.numpy()

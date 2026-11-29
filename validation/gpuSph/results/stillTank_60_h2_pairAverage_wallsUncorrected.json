@@ -1,0 +1,60 @@
+{
+ "case": "stillTank",
+ "particlesPerDepth": 60,
+ "sorted": false,
+ "densityDiffusion": "hydrostatic",
+ "smoothingLengthRatio": 2.0,
+ "momentumCorrection": "pairAverage",
+ "momentumWalls": "uncorrected",
+ "shifting": "none",
+ "shiftingAntiClumping": 0.2,
+ "fluidParticles": 9600,
+ "wallClockSeconds": 173.24767389998306,
+ "readings": [
+  {
+   "time": 5.0,
+   "rms": 0.003909718249357986,
+   "fastest": 0.05436356721671412
+  },
+  {
+   "time": 10.0,
+   "rms": 0.015499894448579165,
+   "fastest": 0.1427700190305208
+  },
+  {
+   "time": 15.0,
+   "rms": 0.028206252738021825,
+   "fastest": 0.14386038707644727
+  },
+  {
+   "time": 20.0,
+   "rms": 0.04862928235954306,
+   "fastest": 0.20542525828723968
+  },
+  {
+   "time": 25.0,
+   "rms": 0.05674579197872677,
+   "fastest": 0.18013815630558003
+  },
+  {
+   "time": 30.0,
+   "rms": 0.060537528471609287,
+   "fastest": 0.16811046799246365
+  },
+  {
+   "time": 35.0,
+   "rms": 0.06622603448302052,
+   "fastest": 0.1439116053119128
+  },
+  {
+   "time": 40.0,
+   "rms": 0.0730629573321903,
+   "fastest": 0.18831173836495319
+  }
+ ],
+ "verdict": {
+  "worstRms": 0.0730629573321903,
+  "worstFastest": 0.20542525828723968,
+  "passes": false
+ }
+}

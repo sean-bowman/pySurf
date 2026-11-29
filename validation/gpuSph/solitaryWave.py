@@ -15,9 +15,24 @@ crest's speed against the exact wave's is reported without a rule.
 
 Recorded: the crest loses 0.42 to 0.50 percent at 32 particles per depth and 0.76 at 64: passes.
 
-    python solitaryWave.py <ppd>
+Narrower kernels (particle methods roadmap, item 10): `--smoothingLengthRatio` sets h in spacings,
+`--momentumCorrection` puts the kernel gradient correction in the momentum equation ('pairAverage',
+Zago et al. 2021 weighted as Schulze et al. 2025 do; 'reverse', Zhang, Adams and Hu 2024 weighted
+as Ren et al. 2023 do), `--momentumWalls uncorrected` leaves it off for particles with a wall in
+their support, and `--shifting reference|local` with `--antiClumping R` adds particle shifting.
+Recorded at h = 2 spacings (2026-11-28 and 29), height lost at 32 and 64 particles per depth:
+uncorrected 6.52 and 6.16 percent; 'pairAverage' 0.67 and 0.53; 'reverse' 3.03 and 2.56;
+'pairAverage' with 'local' shifting and R = 0, 1.62 and 0.99; 'pairAverage' with the walls
+uncorrected, 2.26 and 1.10. At h = 1.5 the uncorrected scheme loses 22.46 and 10.22 percent,
+'pairAverage' 1.78 and 3.32. 'pairAverage' carries the wave at h = 2, but with every correction
+the still tank fails (`stillTank.py`), so the scheme stays at h = 3.
 
-Writes results/solitaryWave_<ppd>.json.
+    python solitaryWave.py <ppd> [--densityDiffusion antuono] [--smoothingLengthRatio h]
+        [--momentumCorrection pairAverage|reverse] [--momentumWalls uncorrected]
+        [--shifting reference|local] [--antiClumping R]
+
+Writes results/solitaryWave_<ppd>.json; an option other than the scheme's adds to the name
+(_antuono, _h<h>, _<correction>, _wallsUncorrected, _shift<Size>, _R<R>).
 
 Sean Bowman [11/19/2026]
 
@@ -59,7 +74,10 @@ def fittedCrest(positions: np.ndarray, spacing: float, guess: float) -> tuple:
     parameters, _ = curve_fit(model, surface[near, 0], eta[near], p0 = [eta[near].max(), guess, 0.5])
     return float(parameters[0]), float(parameters[1])
 
-def main(ppd: int, densityDiffusion: str = 'hydrostatic') -> dict:
+def main(ppd: int, densityDiffusion: str = 'hydrostatic',
+         smoothingLengthRatio: float = common.schemeSmoothingLengthRatio, momentumCorrection: str = 'none',
+         shifting: str = 'none', antiClumping: float = common.antiClumpingWeight,
+         momentumWalls: str = 'corrected') -> dict:
 
     '''Run the channel at `ppd` particles per depth and report the crest's loss against the criterion.'''
 
@@ -80,7 +98,10 @@ def main(ppd: int, densityDiffusion: str = 'hydrostatic') -> dict:
                               domainMax = np.array([channel.endX + (wallLayers + 1.0) * spacing, wallTop]),
                               particleSpacing = spacing, referenceDensity = rho0, maxTimeStep = 1.0,
                               speedOfSound = 10.0 * celerity, backend = 'gpu',
-                              **dict(scheme, densityDiffusion = densityDiffusion))
+                              **dict(scheme, densityDiffusion = densityDiffusion,
+                                     smoothingLengthRatio = smoothingLengthRatio, momentumCorrection = momentumCorrection,
+                                     momentumCorrectionAtWalls = momentumWalls == 'corrected',
+                                     **common.shiftingSettings(shifting, antiClumping)))
     solver = WcsphSolver(config, boundary = boundary)
     solver.initialize(particles)
     # The start carries the exact wave's pressure, in the fluid and in the walls
@@ -113,17 +134,29 @@ def main(ppd: int, densityDiffusion: str = 'hydrostatic') -> dict:
     loss = 100.0 * (1.0 - heightAt(travel) / heightAt(1.0))
     speedRatio = float(np.polyfit(samples[first:, 0], samples[first:, 1], 1)[0]) / waveTheory.exactSolitaryWave(height).froudeNumber
     passes = loss < 2.0
-    print(f'{ppd} ppd: crest height lost from 1 to {travel:.0f} h0 of travel {loss:.2f} percent (limit 2): {verdict(passes)}; '
-          f'speed {speedRatio:.4f} of the exact wave\'s; {particles.nFluid} particles, {time.perf_counter() - started:.0f} s',
-          flush = True)
-    record = {'case': 'solitaryWave', 'particlesPerDepth': ppd, 'densityDiffusion': densityDiffusion, 'fluidParticles': int(particles.nFluid),
+    wall = time.perf_counter() - started
+    print(f'{ppd} ppd, h {smoothingLengthRatio:g} spacings, momentum correction {momentumCorrection} (walls {momentumWalls}), shifting {shifting} (R {antiClumping:g}): '
+          f'crest height lost from 1 to {travel:.0f} h0 of travel '
+          f'{loss:.2f} percent (limit 2): {verdict(passes)}; speed {speedRatio:.4f} of the exact wave\'s; '
+          f'{particles.nFluid} particles, {wall:.0f} s, {wall / samples[-1, 0]:.1f} s per sqrt(h0/g)', flush = True)
+    record = {'case': 'solitaryWave', 'particlesPerDepth': ppd, 'densityDiffusion': densityDiffusion,
+              'smoothingLengthRatio': smoothingLengthRatio, 'momentumCorrection': momentumCorrection,
+              'momentumWalls': momentumWalls,
+              'shifting': shifting, 'shiftingAntiClumping': antiClumping, 'fluidParticles': int(particles.nFluid),
+              'wallClockSeconds': wall, 'simulatedTime': float(samples[-1, 0]),
               'samples': samples.tolist(), 'verdict': {'heightLostPercent': loss, 'speedRatio': speedRatio, 'passes': passes}}
-    writeResult(f'solitaryWave_{ppd}' + common.diffusionSuffix(densityDiffusion), record)
+    writeResult(f'solitaryWave_{ppd}' + common.diffusionSuffix(densityDiffusion) + common.smoothingSuffix(smoothingLengthRatio)
+                + common.momentumSuffix(momentumCorrection, momentumWalls)
+                + common.shiftingSuffix(shifting, antiClumping), record)
     return record
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description = 'Gate 1: the exact solitary wave down 30 depths of flat bed.')
     parser.add_argument('ppd', type = int, help = 'particles per depth')
     common.addDiffusionArgument(parser)
+    common.addSmoothingArgument(parser)
+    common.addMomentumArgument(parser)
+    common.addShiftingArgument(parser)
     arguments = parser.parse_args()
-    main(arguments.ppd, arguments.densityDiffusion)
+    main(arguments.ppd, arguments.densityDiffusion, arguments.smoothingLengthRatio, arguments.momentumCorrection,
+         arguments.shifting, arguments.antiClumping, arguments.momentumWalls)
