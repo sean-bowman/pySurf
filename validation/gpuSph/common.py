@@ -158,6 +158,25 @@ def shiftingSuffix(size: str, antiClumping: float = antiClumpingWeight) -> str:
         return ''
     return f'_shift{size.capitalize()}' + ('' if antiClumping == antiClumpingWeight else f'_R{antiClumping:g}')
 
+def addWallArgument(parser) -> None:
+
+    '''The --walls option of the still tank: boundary particles or semi-analytical walls (roadmap item 4).'''
+
+    parser.add_argument('--walls', choices = ('particles', 'semiAnalytical'), default = 'particles',
+                        help = "the walls: six layers of boundary particles (the scheme's), or Ferrand et al.'s "
+                               'semi-analytical walls on the numpy backend')
+    parser.add_argument('--wallGradient', choices = ('symmetric', 'difference', 'blended'), default = 'symmetric',
+                        help = "the pressure gradient beside semi-analytical walls: Ferrand et al.'s 'symmetric', "
+                               "the 'difference' form, or the two 'blended'")
+
+def wallSuffix(walls: str, gradient: str = 'symmetric') -> str:
+
+    '''The ending a record's name takes for semi-analytical walls.'''
+
+    if walls == 'particles':
+        return ''
+    return '_semiAnalytical' + ('' if gradient == 'symmetric' else f'_{gradient}')
+
 def writeResult(name: str, record: dict) -> Path:
 
     '''Write a run's record to results/<name>.json and return the path.'''

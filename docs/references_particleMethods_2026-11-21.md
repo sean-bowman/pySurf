@@ -22,6 +22,10 @@ Five sources from graphics SPH, set against pySurf's SPH scheme, with the DOIs o
     - [A Well-Balanced Weakly Compressible SPH Formulation for Free-Surface Flows and Its GPU Implementation](#a-well-balanced-weakly-compressible-sph-formulation-for-free-surface-flows-and-its-gpu-implementation)
     - [Energy Dissipation Mechanisms in Wave Breaking Processes](#energy-dissipation-mechanisms-in-wave-breaking-processes)
     - [Bubble Entrainment and Liquid-Bubble Interaction under Unsteady Breaking Waves](#bubble-entrainment-and-liquid-bubble-interaction-under-unsteady-breaking-waves)
+    - [Unified Semi-Analytical Wall Boundary Conditions for Inviscid, Laminar or Turbulent Flows in the Meshless SPH Method](#unified-semi-analytical-wall-boundary-conditions-for-inviscid-laminar-or-turbulent-flows-in-the-meshless-sph-method)
+    - [Investigation of Wall Bounded Flows Using SPH and the Unified Semi-Analytical Wall Boundary Conditions](#investigation-of-wall-bounded-flows-using-sph-and-the-unified-semi-analytical-wall-boundary-conditions)
+    - [Unified Semi-Analytical Wall Boundary Conditions in SPH: Analytical Extension to 3-D](#unified-semi-analytical-wall-boundary-conditions-in-sph-analytical-extension-to-3-d)
+    - [Volume Maps: An Implicit Boundary Representation for SPH](#volume-maps-an-implicit-boundary-representation-for-sph)
   - [References these sources lead to](#references-these-sources-lead-to)
   - [DOIs of references pySurf cites](#dois-of-references-pysurf-cites)
   - [Copies to procure](#copies-to-procure)
@@ -194,6 +198,46 @@ Five sources from graphics SPH, set against pySurf's SPH scheme, with the DOIs o
   - Bubble-induced dissipation is 51.6 to 53.7 percent of the total in the breaking region (table 6), whatever the breaker's type and intensity.
   - Rerun without the bubble phase, the air above the surface kept, the breakers dissipate 63.7 to 65.9 percent of the total with it (table 6), about 35 percent less. The cavity's breakup is not resolved and may add dissipation early in active breaking.
   - The bubbles damp the integrated turbulent kinetic energy in the breaking region by about 20 percent for a large plunger and 50 for a spilling breaker.
+
+### Unified Semi-Analytical Wall Boundary Conditions for Inviscid, Laminar or Turbulent Flows in the Meshless SPH Method
+
+- **URL:** [https://doi.org/10.1002/fld.3666](https://doi.org/10.1002/fld.3666) (Ferrand, Laurence, Rogers, Violeau & Kassiotis, Int. J. Numer. Methods Fluids 71, 446-472, 2013; the HAL copy, docs/papers/ferrand2013.pdf, whose text layer is garbled, so its pages were read as images)
+- **Accessed:** 2026-11-29
+- **Relevance:** The formulation of item 4's walls without boundary particles, built in pySurf as `sphWalls` and `SimulationConfig.wallModel = 'semiAnalytical'`.
+- **Key findings:**
+  - γ_a, the share of a particle's kernel inside the fluid, divides every sum; the wall is cut into segments between vertex particles, and each segment adds ∇γ_as = ∫_s w n ds to the divergence and gradient operators.
+  - The vertex ("edge") particles sit on the wall, fixed, take part in the continuity and momentum sums, and hold θ/(2π) of a fluid particle's volume, θ the fluid's angle at the vertex; so the fluid lattice starts one spacing from the wall.
+  - Wall values come from the fluid by a Shepard sum with the hydrostatic increment (eq. 30); a segment takes the mean of its two vertices' density and p/ρ (eq. 32); the pressure gradient is the symmetric form over γ_a less the segments' sum (eq. 28).
+  - γ is integrated in time, dγ/dt = v · ∇γ, rather than computed from the geometry each step.
+
+### Investigation of Wall Bounded Flows Using SPH and the Unified Semi-Analytical Wall Boundary Conditions
+
+- **URL:** [https://doi.org/10.1016/j.cpc.2013.07.004](https://doi.org/10.1016/j.cpc.2013.07.004) (Mayrhofer, Rogers, Violeau & Ferrand, Comput. Phys. Commun. 184, 2515-2527, 2013; arXiv copy, docs/papers/mayrhofer2013.pdf)
+- **Accessed:** 2026-11-29
+- **Relevance:** The corrections Ferrand et al.'s walls need for still water under gravity; item 4's continuity equation is their eq. 54.
+- **Key findings:**
+  - The discrete operators are skew-adjoint only approximately, so the walls make noise, which a volume diffusion term (δ-SPH's) damps.
+  - Under gravity the diffusion needs the hydrostatic part removed (eqs. 80 and 81), or the surface of still water detaches.
+  - The vertex pressure must leave out variation along the wall (eq. 83), or a closed tank of still water moves an order of magnitude more (fig. 9; no rms given).
+  - With the time-independent density form, γ needs blending near the free surface, or particles there repel.
+
+### Unified Semi-Analytical Wall Boundary Conditions in SPH: Analytical Extension to 3-D
+
+- **URL:** [https://doi.org/10.1007/s11075-014-9835-y](https://doi.org/10.1007/s11075-014-9835-y) (Mayrhofer, Ferrand, Kassiotis, Violeau & Morel, Numer. Algorithms 68, 2015; docs/papers/mayrhofer2014.pdf)
+- **Accessed:** 2026-11-29
+- **Relevance:** What item 4's walls would need in 3D, had the 2D prototype passed.
+- **Key findings:**
+  - γ and ∇γ in closed form in 3D for the Wendland kernel, each wall triangle split into integration domains by the support's intersection.
+
+### Volume Maps: An Implicit Boundary Representation for SPH
+
+- **URL:** [https://doi.org/10.1145/3359566.3360077](https://doi.org/10.1145/3359566.3360077) (Bender, Kugelstadt, Weiler & Koschier, Motion, Interaction and Games 2019; docs/papers/bender2019.pdf)
+- **Accessed:** 2026-11-29
+- **Relevance:** The fallback for item 4's walls; not built. Its boundary enters as a continuous volume beside the discrete fluid sum, as the semi-analytical walls' does.
+- **Key findings:**
+  - The boundary geometry's volume contribution within a particle's support is precomputed and stored on a grid, queried at run time in place of boundary particles; it builds on Koschier and Bender's (2017) density maps.
+  - Derivatives are taken in the standard SPH manner, by differentiating the kernel, so the pressure forces stay smooth on coarser maps, and precomputation time and memory fall by more than two orders of magnitude against density maps.
+  - The kernel is not baked into the map, so one map serves different kernels.
 
 ## References these sources lead to
 

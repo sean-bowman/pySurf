@@ -422,6 +422,37 @@ class SimulationConfig:
         validated: at h = 2 spacings 'pairAverage' passes the gate's solitary wave (0.67 and 0.53
         percent lost at 32 and 64 particles per depth) and fails its still tank 60 times over, two
         cells growing that sink beside the side walls; 'reverse' fails both (roadmap item 10)
+    wallModel : str
+        'particles', walls of boundary particles in layers (Crespo et al. 2007) with
+        `wallPressure`; or 'semiAnalytical', Ferrand et al.'s (2013) walls: one layer of vertex
+        particles on the wall, and the wall segments' integrals of the kernel, gamma and grad gamma,
+        from a boundary that carries them (`sphWalls.SemiAnalyticalTank`). The fluid's sums divide
+        by gamma and the segments add their terms to the momentum and continuity equations
+        (`_semiAnalyticalAccelerations`, `_semiAnalyticalDensityRate`). numpy backend, 2D, with
+        the extrapolated wall pressure. Not validated: the gate's still tank at 30 particles per
+        depth fails with every `wallGradient` (`validation/gpuSph/stillTank.py --walls
+        semiAnalytical`, the limit rms 1e-3 sqrt(g d)), so the scheme keeps 'particles'
+    wallGradient : str
+        The pressure gradient beside semi-analytical walls, where gamma_a < 1: 'symmetric', Ferrand
+        et al.'s eq. 28, which conserves momentum and leaves a force under uniform pressure as large
+        as the discrete kernel sum's departure from grad gamma (about 0.01 / h beside a straight
+        wall), so in the gate's still tank at 30 particles per depth the water circulates from the
+        walls (rms 6.6e-3 sqrt(g d) at 40 sqrt(d/g), growing); 'difference', the same continuous
+        gradient written on p_b - p_a and p_s - p_a,
+        which gives none, and treats the empty side of a support truncated by the free surface as
+        fluid at the particle's own pressure, so where a wall rises above the water the surface
+        rows beside it lose a third to a half of their support and the still tank blows up within
+        0.1 sqrt(d/g); or 'blended', the difference form weighted by how far the discrete kernel
+        sum departs from grad gamma (`wallBlendLimits`), so the surface rows keep the symmetric form;
+        in the gate's still tank at 30 particles per depth the band where the weight is partial,
+        3 to 6 spacings under the surface beside a wall, drives a circulation sinking at the walls
+        (rms 8.3e-3 sqrt(g d) at 5 sqrt(d/g), three times the symmetric form's)
+    wallBlendLimits : tuple[float, float]
+        For `wallGradient = 'blended'`: the departure |sum_b V_b grad w_ab - grad gamma_a| h below
+        which a particle takes the difference form and above which the symmetric form, linear
+        between. (0.02, 0.1) from the gate's still tank at rest at 30 particles per depth: at most
+        0.018 beside the walls and in the corners, 0.11 the median of the second and third rows
+        under the surface, 0.0005 in the interior
     momentumCorrectionAtWalls : bool
         True corrects every fluid particle. False gives each fluid particle with a boundary
         particle in its support the identity and a kernel sum of one, as the boundary takes, so
@@ -478,6 +509,9 @@ class SimulationConfig:
     wallPressure: str = 'continuity'
     negativePressure: bool = False
     continuityCorrection: bool = False
+    wallModel: str = 'particles'
+    wallGradient: str = 'symmetric'
+    wallBlendLimits: tuple[float, float] = (0.02, 0.1)
     momentumCorrection: str = 'none'
     momentumCorrectionAtWalls: bool = True
     viscosityLimiter: bool = False
@@ -1672,6 +1706,25 @@ class WcsphSolver:
             raise ValueError(f"Turbulence closure '{config.turbulenceClosure}' is not 'none' or 'deltaLes'.")
         if config.momentumCorrection not in momentumCorrectionForms:
             raise ValueError(f"Momentum correction '{config.momentumCorrection}' is not one of {momentumCorrectionForms}.")
+        if config.wallModel not in ('particles', 'semiAnalytical'):
+            raise ValueError(f"Wall model '{config.wallModel}' is not 'particles' or 'semiAnalytical'.")
+        if config.wallGradient not in ('symmetric', 'difference', 'blended'):
+            raise ValueError(f"Wall gradient '{config.wallGradient}' is not 'symmetric', 'difference' or 'blended'.")
+        blendLow, blendHigh = config.wallBlendLimits
+        if not 0.0 <= blendLow < blendHigh:
+            raise ValueError(f'The wall blend limits {config.wallBlendLimits} do not rise from zero or more.')
+        self._semiAnalytical = config.wallModel == 'semiAnalytical'
+        if self._semiAnalytical:
+            if config.backend != 'numpy' or config.dimensions != 2:
+                raise ValueError('The semi-analytical walls run on the numpy backend in 2D.')
+            if config.wallPressure != 'extrapolated':
+                raise ValueError("The semi-analytical walls take their vertices' pressure from the fluid; "
+                                 "set wallPressure = 'extrapolated'.")
+            if config.particleShifting or config.momentumCorrection != 'none':
+                raise ValueError('The semi-analytical walls are built without particle shifting or a momentum correction.')
+            if not hasattr(boundary, 'geometry') or not hasattr(boundary, 'segmentVertices'):
+                raise ValueError('The semi-analytical walls need a boundary that carries their geometry '
+                                 '(sphWalls.SemiAnalyticalTank).')
         self._closure = config.turbulenceClosure == 'deltaLes'
         if self._closure and config.densityDiffusion == 'none':
             raise ValueError('The delta-LES-SPH closure sets the diffusive term\'s coefficient; it needs a densityDiffusion.')
@@ -1855,12 +1908,124 @@ class WcsphSolver:
                                           atWalls = config.momentumCorrectionAtWalls))
         accelerations = pairAccelerations(self._masses, p.densities, p.pressures, i, j, gradients,
                                           viscosity, p.nParticles, momentum)
+        if self._semiAnalytical:
+            accelerations = self._semiAnalyticalAccelerations(accelerations, gradients, viscosity)
         accelerations[p.isFluid] += np.asarray(config.gravity)
         accelerations[~p.isFluid] = 0.0
         p.accelerations = accelerations
         self._kernelGradients = gradients
         if self._energy is not None:
             self._accelerationParts = self._splitAccelerations(gradients, viscosity)
+
+    def _semiAnalyticalAccelerations(self, accelerations: np.ndarray, gradients: np.ndarray,
+                                     viscosity: np.ndarray) -> np.ndarray:
+
+        '''
+
+        The momentum equation beside semi-analytical walls, before gravity. Keeps this step's gamma
+        and grad gamma for the continuity equation.
+
+        'symmetric' (`wallGradient`), Ferrand et al.'s (2013) eq. 28: each fluid particle's pair sum
+        over gamma_a, then each wall segment within its support adds
+
+            (p_a / rho_a^2 + p_s / rho_s^2) rho_s grad gamma_as / gamma_a,
+
+        the segment taking the mean of its two vertices' density and p / rho (their eq. 32); a
+        segment that only closes the solid takes the particle's own. On uniform pressure the
+        segments' push cancels the pair sum's pull toward the wall only as far as the discrete sum
+        of the kernel gradient over the fluid and the vertices equals grad gamma_a.
+
+        'difference': where gamma_a < 1 the pressure part becomes
+
+            -(1 / (rho_a gamma_a)) [sum_b V_b (p_b - p_a) grad_a w_ab - sum_s (p_s - p_a) grad gamma_as],
+
+        the same continuous gradient less p_a times a sum that is zero, so a uniform pressure gives
+        no force; the viscosity keeps its pair sum over gamma_a.
+
+        'blended': where gamma_a < 1, the weight lambda_a times the difference form plus 1 - lambda_a
+        times the symmetric form, lambda_a falling linearly from 1 to 0 as the departure
+        |sum_b V_b grad_a w_ab - grad gamma_a| h rises through `wallBlendLimits`. Beside a wall the
+        departure is the discrete sum's error, about 0.01; where the free surface truncates the
+        support it is ten to fifty times that, and the symmetric form stays. Keeps each particle's
+        weight in `_wallBlend`.
+
+        '''
+
+        p = self._particles
+        fluid = np.nonzero(p.isFluid)[0]
+        boundaryIndex = np.nonzero(~p.isFluid)[0]
+        gamma, gradient, (particle, segment, pairGradients) = self._boundary.geometry.evaluate(p.positions[fluid])
+        self._wallGamma = np.ones(p.nParticles)
+        self._wallGamma[fluid] = gamma
+        self._wallGradient = np.zeros_like(p.positions)
+        self._wallGradient[fluid] = gradient
+        accelerations[fluid] /= gamma[:, None]
+        owner = fluid[particle]
+        ownDensity = p.densities[owner]
+        ownRatio = p.pressures[owner] / ownDensity
+        segmentDensity, segmentRatio = ownDensity.copy(), ownRatio.copy()
+        vertices = self._boundary.segmentVertices[segment]
+        backed = vertices[:, 0] >= 0
+        first, second = boundaryIndex[vertices[backed, 0]], boundaryIndex[vertices[backed, 1]]
+        segmentDensity[backed] = 0.5 * (p.densities[first] + p.densities[second])
+        segmentRatio[backed] = 0.5 * (p.pressures[first] / p.densities[first] + p.pressures[second] / p.densities[second])
+        form = self._config.wallGradient
+        if form != 'difference':
+            symmetric = accelerations if form == 'symmetric' else accelerations.copy()
+            coefficient = (ownRatio / ownDensity + segmentRatio / segmentDensity) * segmentDensity / self._wallGamma[owner]
+            np.add.at(symmetric, owner, coefficient[:, None] * pairGradients)
+            if form == 'symmetric':
+                return accelerations
+        # The difference form beside the walls: the viscosity's pair sum over gamma, then the pressure's
+        near = p.isFluid & (self._wallGamma < 1.0)
+        i, j = self._pairs
+        viscous = pairAccelerations(self._masses, p.densities, np.zeros(p.nParticles), i, j, gradients, viscosity,
+                                    p.nParticles)
+        volumes = (p.masses if np.ndim(self._masses) else np.full(p.nParticles, float(self._masses))) / p.densities
+        jump = p.pressures[j] - p.pressures[i]
+        pressure = np.zeros_like(accelerations)
+        # grad_i w_ij is the pair's gradient; grad_j w_ji is its negative
+        np.add.at(pressure, i, (volumes[j] * jump)[:, None] * gradients)
+        np.add.at(pressure, j, (volumes[i] * jump)[:, None] * gradients)
+        segmentJump = segmentDensity * segmentRatio - p.pressures[owner]
+        np.add.at(pressure, owner, -segmentJump[:, None] * pairGradients)
+        scale = 1.0 / (p.densities[near] * self._wallGamma[near])
+        difference = viscous[near] / self._wallGamma[near, None] - scale[:, None] * pressure[near]
+        if form == 'difference':
+            accelerations[near] = difference
+            return accelerations
+        # Blended: the difference form where the kernel sum departs from grad gamma only by its discrete
+        # error, the symmetric form where the free surface truncates the support
+        kernelSum = np.zeros_like(accelerations)
+        np.add.at(kernelSum, i, volumes[j][:, None] * gradients)
+        np.add.at(kernelSum, j, -volumes[i][:, None] * gradients)
+        departure = np.linalg.norm(kernelSum[near] - self._wallGradient[near], axis = 1) * self._boundary.geometry.smoothingLength
+        low, high = self._config.wallBlendLimits
+        weight = np.clip((high - departure) / (high - low), 0.0, 1.0)
+        self._wallBlend = np.zeros(p.nParticles)
+        self._wallBlend[near] = weight
+        symmetric[near] = weight[:, None] * difference + (1.0 - weight[:, None]) * symmetric[near]
+        return symmetric
+
+    def _semiAnalyticalDensityRate(self, rate: np.ndarray, plain: np.ndarray) -> np.ndarray:
+
+        '''
+
+        Mayrhofer et al.'s (2013) continuity equation beside fixed semi-analytical walls (their
+        eq. 54 without its diffusion, which the caller adds over gamma): where gamma_a < 1, the
+        uncorrected sum over gamma_a less rho_a v_a . grad gamma_a / gamma_a, in place of the rate
+        with the kernel gradient correction, whose matrix would correct the same truncated support
+        again. Away from the walls the rate is left as it is.
+
+        '''
+
+        p = self._particles
+        near = p.isFluid & (self._wallGamma < 1.0)
+        gamma = self._wallGamma[near]
+        wall = p.densities[near] * np.sum(p.velocities[near] * self._wallGradient[near], axis = 1)
+        rate = rate.copy()
+        rate[near] = (plain[near] - wall) / gamma
+        return rate
 
     def _splitAccelerations(self, gradients: np.ndarray, viscosity: np.ndarray) -> dict:
 
@@ -1940,6 +2105,10 @@ class WcsphSolver:
                                           fluid) if config.continuityCorrection or renormalized else None)
         rate = continuityRate(self._masses, p.velocities, i, j, self._kernelGradients, p.nParticles,
                               self._fluidTouching, corrections if config.continuityCorrection else None)
+        if self._semiAnalytical:
+            plain = (continuityRate(self._masses, p.velocities, i, j, self._kernelGradients, p.nParticles,
+                                    self._fluidTouching) if config.continuityCorrection else rate)
+            rate = self._semiAnalyticalDensityRate(rate, plain)
         if energy is not None:
             rateParts = self._splitContinuity(rate)
         if config.densityDiffusion != 'none':
@@ -1953,6 +2122,9 @@ class WcsphSolver:
                                              self._speedOfSound, delta, config.referenceDensity,
                                              self._gravity if config.densityDiffusion == 'hydrostatic' else None,
                                              ~self._boundaryPairs, gradients)
+            if self._semiAnalytical:
+                # Over the fluid alone, renormalized as the rest of the sum is (Mayrhofer et al. 2013, eq. 54)
+                diffusion = diffusion / self._wallGamma
             rate += diffusion
             if energy is not None:
                 rateParts['diffusion'] = diffusion
@@ -2360,6 +2532,8 @@ class WcsphSolver:
         if enabled and self._config.momentumCorrection != 'none':
             raise ValueError('The energy budget splits the uncorrected momentum equation; '
                              f"momentumCorrection is '{self._config.momentumCorrection}'.")
+        if enabled and self._semiAnalytical:
+            raise ValueError("The energy budget splits the particle walls' terms; wallModel is 'semiAnalytical'.")
         self._energy = zeroBudget() if enabled else None
         if self._gpu is not None:
             self._gpu.setEnergyBudget(enabled)
