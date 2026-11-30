@@ -323,6 +323,108 @@ class Look:
     shininess: float = 160.0
     speedColours: tuple = ((0.114, 0.310, 0.569), (0.180, 0.482, 0.776), (0.498, 0.722, 0.910), (1.0, 1.0, 1.0))
 
+def gridNodes(low: np.ndarray, high: np.ndarray, cell: float) -> np.ndarray:
+
+    '''Nodes along each axis from `low` within `high` at `cell` apart, keeping a node that lands on `high` within rounding.'''
+
+    return np.floor((np.asarray(high, dtype = float) - np.asarray(low, dtype = float)) / cell + 1.0e-6).astype(int) + 1
+
+class ParticleFields:
+
+    '''
+
+    The particles' volumes spread by the Wendland C2 kernel at R, their speed averaged under the same
+    kernel and, with the look's `normalRadius`, their volumes again at R_n, on a grid of `shape` nodes
+    from `origin` at the look's cell size.
+
+    Parameters:
+    -----------
+    look : Look
+        Kernel supports and cell size
+    origin : array_like
+        Position of node (0, 0, 0) [m]
+    shape : tuple
+        Nodes along x, y and z
+    device : str
+        Warp device
+
+    '''
+
+    def __init__(self, look: Look, origin, shape: tuple, device: str) -> None:
+        self.look, self.device = look, device
+        self.origin = np.asarray(origin, dtype = float)
+        self.shape = tuple(int(n) for n in shape)
+        self.high = self.origin + (np.array(self.shape) - 1) * look.cellSize
+        cells = max(1, int(round(max(self.high - self.origin) / look.supportRadius)))
+        self.grid = wp.HashGrid(min(cells, 256), min(cells, 256), min(cells, 256), device = device)
+        self.volume = wp.zeros(self.shape, dtype = float, device = device)
+        self.speed = wp.zeros(self.shape, dtype = float, device = device)
+        self.normal = self.volume if look.normalRadius is None else wp.zeros(self.shape, dtype = float, device = device)
+
+    def gather(self, positions: np.ndarray, volumes: np.ndarray, speeds: np.ndarray | None = None) -> None:
+
+        '''Gather every field from the particles within the kernels' reach of the grid.'''
+
+        look, device = self.look, self.device
+        reach = max(look.supportRadius, look.normalRadius or 0.0)
+        positions = np.asarray(positions, dtype = float)
+        keep = np.all((positions >= self.origin - reach) & (positions <= self.high + reach), axis = 1)
+        points = wp.array(positions[keep].astype(np.float32), dtype = wp.vec3, device = device)
+        sizes = wp.array(np.asarray(volumes, dtype = np.float32)[keep], dtype = float, device = device)
+        values = np.zeros(int(keep.sum()), np.float32) if speeds is None else np.asarray(speeds, dtype = np.float32)[keep]
+        rates = wp.array(values, dtype = float, device = device)
+        origin = wp.vec3(*self.origin)
+        self.grid.build(points, look.supportRadius)
+        wp.launch(gatherField, dim = self.shape, inputs = [self.grid.id, points, sizes, rates, origin, look.cellSize,
+                                                           look.supportRadius, self.volume, self.speed], device = device)
+        if look.normalRadius is not None:
+            self.grid.build(points, look.normalRadius)
+            wp.launch(gatherVolume, dim = self.shape, inputs = [self.grid.id, points, sizes, origin, look.cellSize,
+                                                                look.normalRadius, self.normal], device = device)
+
+def speedTint(look: Look, speed: np.ndarray) -> np.ndarray:
+
+    '''The look's colour (..., 3) for each speed, blended between its stops up to white at `speedScale`.'''
+
+    stops = np.array(look.speedColours)
+    share = np.clip(np.asarray(speed) / look.speedScale, 0.0, 1.0) * (len(stops) - 1)
+    lower = np.minimum(np.floor(share).astype(int), len(stops) - 2)
+    blend = (share - lower)[..., None]
+
+    return stops[lower] * (1.0 - blend) + stops[lower + 1] * blend
+
+def shadeSurface(camera: Camera, look: Look, surface: dict) -> np.ndarray:
+
+    '''
+
+    The image (H, W, 3) in 0 to 1 of a surface seen by `camera`: per pixel, 'found', the unit
+    'normals', the 'thickness' of water behind the surface [m] and the 'speed' there [m/s].
+
+    '''
+
+    found, normals = surface['found'], surface['normals']
+    rows, cols = np.mgrid[0:camera.height, 0:camera.width]
+    view = (camera.forward + ((cols + 0.5 - camera.centre[0]) / camera.focal)[..., None] * camera.right
+            - ((rows + 0.5 - camera.centre[1]) / camera.focal)[..., None] * camera.upward)
+    view /= np.linalg.norm(view, axis = -1, keepdims = True)
+    cosine = np.clip(-np.sum(view * normals, axis = -1), 0.0, 1.0)
+    fresnel = 0.02 + 0.98 * (1.0 - cosine)**5
+    reflected = view - 2.0 * np.sum(view * normals, axis = -1, keepdims = True) * normals
+    lift = np.clip(reflected[..., 2], 0.0, 1.0)[..., None]
+    sky = np.array(look.skyHorizon) * (1.0 - lift) + np.array(look.skyZenith) * lift
+    tint = speedTint(look, surface['speed'])
+    transmission = np.exp(-surface['thickness'][..., None] * np.array(look.extinction))
+    body = tint * transmission + np.array(look.deepColour) * (1.0 - transmission)
+    sun = np.asarray(look.sun, dtype = float) / np.linalg.norm(look.sun)
+    diffuse = (0.35 + 0.65 * (0.5 * np.sum(normals * sun, axis = -1) + 0.5))[..., None]
+    halfway = sun - view
+    halfway /= np.maximum(np.linalg.norm(halfway, axis = -1, keepdims = True), 1e-12)
+    highlight = look.sunSpecular * np.clip(np.sum(normals * halfway, axis = -1), 0.0, 1.0)**look.shininess
+    image = body * diffuse * (1.0 - fresnel[..., None]) + sky * fresnel[..., None] + highlight[..., None]
+    image[~found] = look.background
+
+    return np.clip(image, 0.0, 1.0)
+
 class WaterSurfaceRenderer:
 
     '''
@@ -348,14 +450,10 @@ class WaterSurfaceRenderer:
         self.device = device or ('cuda' if wp.get_cuda_device_count() > 0 else 'cpu')
         self.low = np.array(box[0::2], dtype = float)
         self.high = np.array(box[1::2], dtype = float)
-        self.shape = tuple(int(math.floor((self.high[a] - self.low[a]) / look.cellSize)) + 1 for a in range(3))
+        self.shape = tuple(int(n) for n in gridNodes(self.low, self.high, look.cellSize))
         self.high = self.low + (np.array(self.shape) - 1) * look.cellSize
-        cells = max(1, int(round(max(self.high - self.low) / look.supportRadius)))
-        self.grid = wp.HashGrid(min(cells, 256), min(cells, 256), min(cells, 256), device = self.device)
-        self.volumeField = wp.zeros(self.shape, dtype = float, device = self.device)
-        self.speedField = wp.zeros(self.shape, dtype = float, device = self.device)
-        self.normalField = (self.volumeField if look.normalRadius is None
-                            else wp.zeros(self.shape, dtype = float, device = self.device))
+        self.fields = ParticleFields(look, self.low, self.shape, self.device)
+        self.volumeField, self.speedField, self.normalField = self.fields.volume, self.fields.speed, self.fields.normal
         image = (camera.height, camera.width)
         self.hits = wp.zeros(image, dtype = wp.vec3, device = self.device)
         self.normals = wp.zeros(image, dtype = wp.vec3, device = self.device)
@@ -367,23 +465,7 @@ class WaterSurfaceRenderer:
 
         '''Gather the volume, speed and normal fields from the particles within the kernels' reach of the box.'''
 
-        look, device = self.look, self.device
-        reach = max(look.supportRadius, look.normalRadius or 0.0)
-        positions = np.asarray(positions, dtype = float)
-        keep = np.all((positions >= self.low - reach) & (positions <= self.high + reach), axis = 1)
-        points = wp.array(positions[keep].astype(np.float32), dtype = wp.vec3, device = device)
-        sizes = wp.array(np.asarray(volumes, dtype = np.float32)[keep], dtype = float, device = device)
-        values = np.zeros(int(keep.sum()), np.float32) if speeds is None else np.asarray(speeds, dtype = np.float32)[keep]
-        rates = wp.array(values, dtype = float, device = device)
-        self.grid.build(points, look.supportRadius)
-        wp.launch(gatherField, dim = self.shape, inputs = [self.grid.id, points, sizes, rates, wp.vec3(*self.low),
-                                                           look.cellSize, look.supportRadius, self.volumeField,
-                                                           self.speedField], device = device)
-        if look.normalRadius is not None:
-            self.grid.build(points, look.normalRadius)
-            wp.launch(gatherVolume, dim = self.shape, inputs = [self.grid.id, points, sizes, wp.vec3(*self.low),
-                                                                look.cellSize, look.normalRadius, self.normalField],
-                      device = device)
+        self.fields.gather(positions, volumes, speeds)
 
     def march(self) -> dict:
 
@@ -407,33 +489,7 @@ class WaterSurfaceRenderer:
 
         '''The image (H, W, 3) in 0 to 1 from a march's surface.'''
 
-        look, camera = self.look, self.camera
-        found, normals = surface['found'], surface['normals']
-        rows, cols = np.mgrid[0:camera.height, 0:camera.width]
-        view = (camera.forward + ((cols + 0.5 - camera.centre[0]) / camera.focal)[..., None] * camera.right
-                - ((rows + 0.5 - camera.centre[1]) / camera.focal)[..., None] * camera.upward)
-        view /= np.linalg.norm(view, axis = -1, keepdims = True)
-        cosine = np.clip(-np.sum(view * normals, axis = -1), 0.0, 1.0)
-        fresnel = 0.02 + 0.98 * (1.0 - cosine)**5
-        reflected = view - 2.0 * np.sum(view * normals, axis = -1, keepdims = True) * normals
-        lift = np.clip(reflected[..., 2], 0.0, 1.0)[..., None]
-        sky = np.array(look.skyHorizon) * (1.0 - lift) + np.array(look.skyZenith) * lift
-        stops = np.array(look.speedColours)
-        share = np.clip(surface['speed'] / look.speedScale, 0.0, 1.0) * (len(stops) - 1)
-        lower = np.minimum(np.floor(share).astype(int), len(stops) - 2)
-        blend = (share - lower)[..., None]
-        tint = stops[lower] * (1.0 - blend) + stops[lower + 1] * blend
-        transmission = np.exp(-surface['thickness'][..., None] * np.array(look.extinction))
-        body = tint * transmission + np.array(look.deepColour) * (1.0 - transmission)
-        sun = np.asarray(look.sun, dtype = float) / np.linalg.norm(look.sun)
-        diffuse = (0.35 + 0.65 * (0.5 * np.sum(normals * sun, axis = -1) + 0.5))[..., None]
-        halfway = sun - view
-        halfway /= np.maximum(np.linalg.norm(halfway, axis = -1, keepdims = True), 1e-12)
-        highlight = look.sunSpecular * np.clip(np.sum(normals * halfway, axis = -1), 0.0, 1.0)**look.shininess
-        image = body * diffuse * (1.0 - fresnel[..., None]) + sky * fresnel[..., None] + highlight[..., None]
-        image[~found] = look.background
-
-        return np.clip(image, 0.0, 1.0)
+        return shadeSurface(self.camera, self.look, surface)
 
     def surfaceDistance(self, surface: dict) -> np.ndarray:
 

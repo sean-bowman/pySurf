@@ -549,7 +549,7 @@ repo_root/
 │   ├── reefOverturn/                A reef overturn at jet impact
 │   └── openFoam/                    OpenFOAM guide and breaking-wave cases (cross-checks)
 ├── tests/                           pytest suite; `-m slow` runs the validation cases
-├── tools/rendering/                 Saved frames drawn as a water surface with spray, foam and bubbles, to mp4 or stills (GPU)
+├── tools/rendering/                 Saved frames drawn as a water surface with spray, foam and bubbles, to mp4 or stills, or meshed to .glb, .ply, .obj or .stl (GPU)
 ├── validation/gpuSph/               The δ-SPH breaking-wave model's validation runs (GPU hours each), their references, DualSPHysics's cross-check runs and the results
 ├── validation/overturning/          The boundary element model's runs outside the suite: the smoothing diagnostic and the steep reef face
 ├── validation/rendering/            Where the whitewater starts on the Surf Ranch run, against the breaking tracker
@@ -621,7 +621,7 @@ The suite runs headless and needs no install: `pyproject.toml` puts `src/` on th
 - `BreakingWave3D`: its build, and a short GPU run against the exact solitary wave, with and without the crest zone;
 - the energy budget: closure on both backends, the device's budget against the array solver's, and the device step bit for bit with the budget on and off;
 - sorting: the key against the hash grid's cell order, sorted runs against unsorted ones on both backends, and a checkpointed run that sorts;
-- rendering: the water surface against one particle's level sphere, a flat slab and two exact solitary waves, one setting the normals' width and one held out; the whitewater's potentials, classes, motion, spawning and splats against closed forms and symmetry.
+- rendering: the water surface against one particle's level sphere, a flat slab and two exact solitary waves, one setting the normals' width and one held out; the surface's mesh against the same cases, closed and holding the particles' volume, and its still against the ray-marched drawing; the whitewater's potentials, classes, motion, spawning and splats against closed forms and symmetry.
 
 The δ-SPH validation runs in the tables above (Grilli's breaking point, the Surf Ranch overturn, Mostert and Deike's energy loss and its budget, Guyenne and Grilli's ridge, the oblique reef, the Oregon State reef flat and the cavity cross-check) take 1 to 32 GPU hours each and run outside the suite, from the scripts in [validation/gpuSph/](validation/gpuSph/README.md), each with its criteria and recorded result.
 
