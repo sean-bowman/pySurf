@@ -1,0 +1,62 @@
+{
+ "reference": "Clamond and Dutykh (2018), table 3 (Maklakov)",
+ "bound": 0.0001,
+ "cases": [
+  {
+   "kd": "infinity",
+   "reference": 0.435907,
+   "epsilonB": 0.4359063252213824,
+   "difference": -6.747786175931303e-07,
+   "passes": true,
+   "bernoulli": 1.1945427278966863,
+   "modes": 4096,
+   "bernoulliChangeWithTwiceTheModes": 3.206324095117452e-13,
+   "seconds": 81.3
+  },
+  {
+   "kd": 2.0,
+   "reference": 0.415166,
+   "epsilonB": 0.4151653573281926,
+   "difference": -6.426718073826443e-07,
+   "passes": true,
+   "bernoulli": 0.5766626234051861,
+   "modes": 4096,
+   "bernoulliChangeWithTwiceTheModes": 9.2148511043888e-15,
+   "seconds": 179.0
+  },
+  {
+   "kd": 1.0,
+   "reference": 0.309415,
+   "epsilonB": 0.30941452102942607,
+   "difference": -4.789705739249861e-07,
+   "passes": true,
+   "bernoulli": 0.9330743696735933,
+   "modes": 8192,
+   "bernoulliChangeWithTwiceTheModes": 2.255973186038318e-13,
+   "seconds": 303.1
+  },
+  {
+   "kd": 0.5,
+   "reference": 0.177626,
+   "epsilonB": 0.17762627496284006,
+   "difference": 2.749628400522397e-07,
+   "passes": true,
+   "bernoulli": 1.225065639254237,
+   "modes": 8192,
+   "bernoulliChangeWithTwiceTheModes": 1.6342482922482304e-13,
+   "seconds": 198.1
+  },
+  {
+   "kd": 0.2,
+   "reference": 0.075763,
+   "epsilonB": 0.07576329325497433,
+   "difference": 2.9325497433174696e-07,
+   "passes": true,
+   "bernoulli": 1.4665440797257254,
+   "modes": 8192,
+   "bernoulliChangeWithTwiceTheModes": 7.815970093361102e-14,
+   "seconds": 149.7
+  }
+ ],
+ "passes": true
+}

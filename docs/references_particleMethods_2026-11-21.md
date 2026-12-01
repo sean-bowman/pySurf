@@ -26,6 +26,7 @@ Five sources from graphics SPH, set against pySurf's SPH scheme, with the DOIs o
     - [Investigation of Wall Bounded Flows Using SPH and the Unified Semi-Analytical Wall Boundary Conditions](#investigation-of-wall-bounded-flows-using-sph-and-the-unified-semi-analytical-wall-boundary-conditions)
     - [Unified Semi-Analytical Wall Boundary Conditions in SPH: Analytical Extension to 3-D](#unified-semi-analytical-wall-boundary-conditions-in-sph-analytical-extension-to-3-d)
     - [Volume Maps: An Implicit Boundary Representation for SPH](#volume-maps-an-implicit-boundary-representation-for-sph)
+    - [Accurate Fast Computation of Steady Two-Dimensional Surface Gravity Waves in Arbitrary Depth](#accurate-fast-computation-of-steady-two-dimensional-surface-gravity-waves-in-arbitrary-depth)
   - [References these sources lead to](#references-these-sources-lead-to)
   - [DOIs of references pySurf cites](#dois-of-references-pysurf-cites)
   - [Copies to procure](#copies-to-procure)
@@ -238,6 +239,17 @@ Five sources from graphics SPH, set against pySurf's SPH scheme, with the DOIs o
   - The boundary geometry's volume contribution within a particle's support is precomputed and stored on a grid, queried at run time in place of boundary particles; it builds on Koschier and Bender's (2017) density maps.
   - Derivatives are taken in the standard SPH manner, by differentiating the kernel, so the pressure forces stay smooth on coarser maps, and precomputation time and memory fall by more than two orders of magnitude against density maps.
   - The kernel is not baked into the map, so one map serves different kernels.
+
+### Accurate Fast Computation of Steady Two-Dimensional Surface Gravity Waves in Arbitrary Depth
+
+- **URL:** [https://doi.org/10.1017/jfm.2018.208](https://doi.org/10.1017/jfm.2018.208) (Clamond & Dutykh, J. Fluid Mech. 844, 491-518, 2018; preprint arXiv:1702.04132; docs/papers/clamond2018.pdf)
+- **Accessed:** 2026-11-30
+- **Relevance:** The method of `pysurf.steadyWaves` (roadmap item 17a) and its benchmarks: steady periodic waves of any height short of the highest, in any depth.
+- **Key findings:**
+  - A conformal map and Babenko's equation turn the steady Euler equations into one equation for the surface with operators diagonal in Fourier space, solved by Petviashvili's iterations in O(N log N); renormalising the trough to zero and the crest to the height each iteration, with sigma = c_S / c_E found by Newton on the mean-level condition and B from the equation at crest and trough (their 5.2 to 5.13).
+  - It converges to about 99 % of the highest wave at every depth and wavelength (table 3), where Fenton's Fourier method stops near kH/2 = 0.36 in deep water and L/d = 30 in shallow water; KdV cnoidal waves cannot be evaluated in double precision for long waves (tables 1 and 2).
+  - Table 3 gives, from Maklakov's computations guaranteed to six decimals, the steepness of the highest wave and of the Bernoulli constant's first maximum at thirteen depths; their steep cnoidal wave L/d = 71, H/d = 0.802 read as a solitary wave gives H/d_inf = 0.8236847804878956 (section 6.5).
+  - Appendix B gives the integral quantities, appendix D the velocity and pressure anywhere in the water by a periodic Cauchy integral of the surface velocity.
 
 ## References these sources lead to
 
