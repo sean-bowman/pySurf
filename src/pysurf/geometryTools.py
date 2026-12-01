@@ -4,8 +4,8 @@
 '''
 
 Pure geometry math with no board state and no physics: cubic Bezier construction and
-subdivision, curve offsets, intersections, fillets, arc-length resampling, revolutions, and the
-direction-cosine rotation.
+subdivision, curve offsets, intersections, fillets, arc-length resampling, revolutions, the
+direction-cosine rotation, and the volume, centre of mass and inertia of closed triangle meshes.
 
 Every module that builds a board profile, a rail, or a swept surface calls in here rather than
 differentiating a curve or rotating a point cloud itself, so one numerical technique backs the
@@ -26,6 +26,7 @@ Sean Bowman [10/10/2026]
 
 # Third-party imports
 import numpy as np
+import trimesh
 
 # Permissive numeric-input alias: these helpers accept arrays, lists, or scalars interchangeably.
 ArrayLike = np.ndarray | list | float | int
@@ -742,3 +743,218 @@ def DCM(eulerAngles: ArrayLike, valueMatrix: ArrayLike, transpose: bool = False,
     rotatedZ = rotatedValueMatrix[2]
 
     return rotatedX, rotatedY, rotatedZ
+
+#----------------------------------------------------------------------#
+# -- Closed Meshes -- #
+#----------------------------------------------------------------------#
+
+def meshMassProperties(vertices: ArrayLike, faces: ArrayLike, density: float = 1.0) -> dict:
+
+    '''
+
+    Volume, mass, centre of mass and inertia tensor of a closed, outward-wound triangle mesh of
+    uniform density, by the divergence theorem.
+
+    Each triangle and the mesh's mean vertex span a tetrahedron of signed volume V = a . (b x c) / 6,
+    with a, b, c the triangle's vertices measured from that point. Summed over the triangles, the
+    signed volumes give the enclosed volume, and the tetrahedra's first moments V (a + b + c) / 4
+    its centroid. Their second moments, the integral of x x^T over a tetrahedron with one vertex at
+    the origin, are V / 20 (S S^T + a a^T + b b^T + c c^T) with S = a + b + c. The inertia tensor
+    about the centre of mass follows by the parallel axis theorem. Every expression is exact for a
+    polyhedron, so the error is the mesh's own approximation of the body.
+
+    Parameters:
+    -----------
+    vertices : array_like
+        Vertex positions (N, 3)
+    faces : array_like
+        Vertex indices of each triangle (M, 3), wound so each normal points out of the body
+    density : float
+        Mass per unit volume, in the units of the vertices (default 1, so the mass is the volume)
+
+    Returns:
+    --------
+    dict : 'volume', 'mass', 'centreOfMass' (3,), 'inertia' (3, 3) about the centre of mass
+
+    Raises:
+    -------
+    ValueError : If the enclosed volume is not positive (an open or inward-wound mesh).
+
+    '''
+
+    vertices = np.asarray(vertices, dtype = float)
+    faces = np.asarray(faces, dtype = int)
+    # Measured from the mean vertex, which keeps the products small for a body far from the origin
+    origin = vertices.mean(axis = 0)
+    a, b, c = (vertices[faces[:, k]] - origin for k in range(3))
+    tetraVolume = np.einsum('ij,ij->i', a, np.cross(b, c)) / 6.0
+    volume = tetraVolume.sum()
+    if not volume > 0.0:
+        raise ValueError(f'meshMassProperties: the mesh encloses a volume of {volume:.6g}; it must be closed and wound outward.')
+    total = a + b + c
+    firstMoment = (tetraVolume[:, None] * total).sum(axis = 0) / 4.0
+    secondMoment = np.einsum('i,ij,ik->jk', tetraVolume, total, total)
+    for corner in (a, b, c):
+        secondMoment += np.einsum('i,ij,ik->jk', tetraVolume, corner, corner)
+    secondMoment /= 20.0
+
+    centroid = firstMoment / volume
+    # Inertia about the reference point, then shifted to the centre of mass
+    inertiaAtOrigin = np.trace(secondMoment) * np.eye(3) - secondMoment
+    shift = volume * (centroid @ centroid * np.eye(3) - np.outer(centroid, centroid))
+
+    return {'volume': float(volume), 'mass': float(density * volume), 'centreOfMass': origin + centroid,
+            'inertia': density * (inertiaAtOrigin - shift)}
+
+def combineMassProperties(parts: list[dict]) -> dict:
+
+    '''
+
+    The mass, centre of mass and inertia tensor of several bodies taken together, each a dict from
+    `meshMassProperties`; each body's inertia moves to the common centre of mass by the parallel
+    axis theorem.
+
+    Parameters:
+    -----------
+    parts : list[dict]
+        Each with 'volume', 'mass', 'centreOfMass' and 'inertia' about its own centre of mass
+
+    Returns:
+    --------
+    dict : 'volume', 'mass', 'centreOfMass' (3,), 'inertia' (3, 3) about the common centre of mass
+
+    '''
+
+    mass = sum(part['mass'] for part in parts)
+    centre = sum(part['mass'] * np.asarray(part['centreOfMass']) for part in parts) / mass
+    inertia = np.zeros((3, 3))
+    for part in parts:
+        r = np.asarray(part['centreOfMass']) - centre
+        inertia += np.asarray(part['inertia']) + part['mass'] * (r @ r * np.eye(3) - np.outer(r, r))
+
+    return {'volume': float(sum(part['volume'] for part in parts)), 'mass': float(mass), 'centreOfMass': centre,
+            'inertia': inertia}
+
+def evenSurfacePoints(vertices: ArrayLike, faces: ArrayLike, spacing: float, seed: int = 0, minimumShare: float = 0.8,
+                      candidatesPerArea: float = 120.0) -> tuple[np.ndarray, np.ndarray]:
+
+    '''
+
+    Points spread evenly over a triangle mesh's surface, no two closer than `minimumShare` times
+    `spacing`, with each point's face normal.
+
+    Candidates fall uniformly over the surface by area, `candidatesPerArea` per spacing squared,
+    and are accepted by dart throwing: a candidate stays if no accepted point lies within the
+    minimum distance r. The acceptance runs in parallel by cells of side r, coloured in 27 classes
+    three cells apart, so candidates taken together in one class can never conflict, and each cell
+    offers its candidates in turn. With enough candidates the set saturates: a place farther than r
+    from every point would have taken one, so every point of the surface lies within r of the set,
+    short of a hole no candidate fell in (expected about A / (0.13 s^2) exp(-0.13 N) of them, N the
+    candidates per spacing squared).
+
+    Parameters:
+    -----------
+    vertices : array_like
+        Vertex positions (N, 3)
+    faces : array_like
+        Vertex indices of each triangle (M, 3)
+    spacing : float
+        Target spacing, in the units of the vertices
+    seed : int
+        Seed of the candidates, so a call repeats exactly
+    minimumShare : float
+        The smallest distance allowed between two points, as a share of the spacing; 0 keeps every
+        candidate, a plain sample uniform by area
+    candidatesPerArea : float
+        Candidates per spacing squared of surface
+
+    Returns:
+    --------
+    tuple : points (K, 3), unit face normals (K, 3)
+
+    '''
+
+    vertices = np.asarray(vertices, dtype = float)
+    faces = np.asarray(faces, dtype = int)
+    a, b, c = (vertices[faces[:, k]] for k in range(3))
+    cross = np.cross(b - a, c - a)
+    doubleArea = np.linalg.norm(cross, axis = 1)
+    normals = cross / np.maximum(doubleArea, 1e-300)[:, None]
+    area = 0.5 * doubleArea
+    rng = np.random.default_rng(seed)
+    count = max(1, int(np.ceil(candidatesPerArea * area.sum() / spacing**2)))
+    face = rng.choice(len(faces), size = count, p = area / area.sum())
+    u, v = rng.random(count), rng.random(count)
+    folded = u + v > 1.0
+    u[folded], v[folded] = 1.0 - u[folded], 1.0 - v[folded]
+    candidates = a[face] + u[:, None] * (b - a)[face] + v[:, None] * (c - a)[face]
+
+    # No minimum distance: every candidate stays, a plain sample uniform by area
+    radius = minimumShare * spacing
+    if radius <= 0.0:
+        return candidates, normals[face]
+
+    # Cells of side r; each holds at most 8 accepted points, its corners at the closest packing
+    coords = np.floor((candidates - candidates.min(axis = 0)) / radius).astype(np.int64) + 1
+    width = coords.max() + 2
+    keys = (coords[:, 0] * width + coords[:, 1]) * width + coords[:, 2]
+    cellKeys, cellOf = np.unique(keys, return_inverse = True)
+    cellCoords = np.stack([cellKeys // (width * width), (cellKeys // width) % width, cellKeys % width], axis = 1)
+    offsets = np.stack(np.meshgrid([-1, 0, 1], [-1, 0, 1], [-1, 0, 1], indexing = 'ij'), axis = -1).reshape(-1, 3)
+    neighbourKeys = ((cellCoords[:, None, 0] + offsets[None, :, 0]) * width + cellCoords[:, None, 1] + offsets[None, :, 1]) \
+        * width + cellCoords[:, None, 2] + offsets[None, :, 2]
+    found = np.searchsorted(cellKeys, neighbourKeys).clip(0, len(cellKeys) - 1)
+    neighbours = np.where(cellKeys[found] == neighbourKeys, found, -1)
+    colour = (cellCoords[:, 0] % 3) * 9 + (cellCoords[:, 1] % 3) * 3 + cellCoords[:, 2] % 3
+
+    # Each cell's candidates in random order
+    order = np.lexsort((rng.random(count), cellOf))
+    perCell = np.bincount(cellOf, minlength = len(cellKeys))
+    start = np.concatenate([[0], np.cumsum(perCell)[:-1]])
+    slots = np.full((len(cellKeys) + 1, 8), -1, dtype = np.int64)       # the last row stands for a missing neighbour
+    filled = np.zeros(len(cellKeys), dtype = np.int64)
+    accepted = np.zeros(count, dtype = bool)
+    classes = [np.flatnonzero(colour == k) for k in range(27)]
+    for turn in range(int(perCell.max())):
+        for cells in classes:
+            cells = cells[perCell[cells] > turn]
+            if cells.size == 0:
+                continue
+            index = order[start[cells] + turn]
+            nearby = slots[np.where(neighbours[cells] < 0, len(cellKeys), neighbours[cells])].reshape(len(cells), -1)
+            points = candidates[np.maximum(nearby, 0)]
+            gap = np.linalg.norm(points - candidates[index][:, None, :], axis = -1)
+            clear = np.all((nearby < 0) | (gap >= radius), axis = 1)
+            take, cellsTaken = index[clear], cells[clear]
+            accepted[take] = True
+            slots[cellsTaken, filled[cellsTaken]] = take
+            filled[cellsTaken] += 1
+
+    return candidates[accepted], normals[face[accepted]]
+
+def signedDistance(vertices: ArrayLike, faces: ArrayLike, points: ArrayLike) -> np.ndarray:
+
+    '''
+
+    Distance from each point to a closed triangle mesh, positive outside and negative inside: the
+    nearest point on the mesh, and inside or outside by ray parity (trimesh's proximity query,
+    which counts the inside positive). Several closed shells may be passed together.
+
+    Parameters:
+    -----------
+    vertices : array_like
+        Vertex positions (N, 3)
+    faces : array_like
+        Vertex indices of each triangle (M, 3)
+    points : array_like
+        Query positions (K, 3)
+
+    Returns:
+    --------
+    np.ndarray : signed distance (K,), in the units of the vertices
+
+    '''
+
+    mesh = trimesh.Trimesh(np.asarray(vertices, dtype = float), np.asarray(faces, dtype = int), process = False, validate = False)
+
+    return -trimesh.proximity.signed_distance(mesh, np.asarray(points, dtype = float))

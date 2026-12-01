@@ -4,7 +4,7 @@
 
 ![A solitary wave breaking over the Surf Ranch reef turned 25 degrees: 3D SPH on a GPU at 32 particles per depth, drawn from its particles](examples/breakingWave3D/shoalReefParticles.gif)
 
-pySurf builds the board and breaks the wave. `Surfboard` generates a board from the three views a shaper works from (planform, rocker and cross sections) and writes it as one closed STL surface. The wave models carry a wave from open water to the moment its lip lands and on through the splash, over beds from a plane beach to a lidar survey of a reef, in 2D and in 3D. Each result in this README sits beside its validation: the reference, the criterion set before the comparison, and the error. Failures are reported as failures.
+pySurf builds the board and breaks the wave. `Surfboard` generates a board from the three views a shaper works from (planform, rocker and cross sections), sets its fins on the bottom, and writes them as closed STL surfaces. The wave models carry a wave from open water to the moment its lip lands and on through the splash, over beds from a plane beach to a lidar survey of a reef, in 2D and in 3D. Each result in this README sits beside its validation: the reference, the criterion set before the comparison, and the error. Failures are reported as failures.
 
 The animation above is a solitary wave breaking over the Surf Ranch reef, its contours turned 25 degrees to the crest: 3D SPH on a GPU, 32 particles per depth with the crest's water split once, 31.7 GPU hours. The model's claim stops at the breaking point; the overturn and the bore after it are not validated ([Breaking over a 3D bed](#breaking-over-a-3d-bed-gpu-sph)).
 
@@ -38,7 +38,7 @@ The package lives under `src/pysurf/`. A facade class runs each model, and singl
 
 | Facade | Model | What it answers | Validated against | Not validated, or fails |
 | --- | --- | --- | --- | --- |
-| `Surfboard` | Bezier profiles and superellipse sections | A board from planform, rocker and sections, as a closed STL | Calibrated to a reference thruster's STL (0.9% rms); a calibration, not a validation | |
+| `Surfboard` | Bezier profiles and superellipse sections; fins from a measured template | A board and its fins from planform, rocker and sections, as closed STL surfaces; mass properties | Calibrated to a reference thruster's STL (sections 0.9% rms, fin volume -0.7%); a calibration, not a validation | |
 | `OverturningWave` | Potential flow, boundary elements | The lip and the tube over any bed, up to the jet's landing | Grilli et al. (1997) breaking point; Feddersen et al. (2024) DNS overturn at impact; Pick and Feddersen (2026) fits; Guyenne and Grilli (2006) breaking time and crest | Overturn aspect ratio against the DNS (+28%; within 1.3% of the field); jet area in 3 of 5 slope cases; breaking on Quiroga and Cheung's (2013) 1:12 reef face, 2.5 to 24% above the video's heights though within 4% of the flume's gauges |
 | `SplashUp` | Potential flow handed to SPH | The jet's landing and the splash-up | Mostert and Deike (2020): energy lost in active breaking -9%, dissipation rate -5% | The splash-up's shape; no air in the tube |
 | `PeelingWave` | Potential flow slices handed to 3D SPH | A plunging breaker peeling along an oblique or triangular reef | Construction checks only: incident wave speed, a steady peel, each plane repeating the 2D splash-up | No measured or 3D reference peel exists |
@@ -79,17 +79,29 @@ pip install -e .[gpu]
 
 Parametric surfboard geometry built from the three views a shaper works from: the planform (top-down outline), the rocker (side profile of deck and bottom), and the cross section with its rails. The planform and both rockers are C1-continuous cubic Bezier sections with controllable departure, arrival, and midpoint angles, overlaid on reference photographs of a thruster for comparison. Each cross section spans the planform's half-width and the rockers' thickness at its station: a deck contour and a bottom contour meet at the rail apex, halfway up the local thickness, each following $(z/b)^2 + |y/a|^p = 1$ from the apex, elliptic where it turns vertical at the rail and flatter across the board the larger $p$. The deck and bottom exponents vary along the board and are fitted to the sections of the reference thruster's STL. Scaled to each station's half-width and thickness, the generated sections lie within 0.9% of the local thickness (rms) of the STL's from 0.2 to 0.9 of the length, and within 2.0% toward the tips; elliptical sections miss them by 5 to 7%. That is a calibration to the board the exponents came from, not a validation. `exportGeometry` writes the board as one closed, outward-facing STL surface; [generatedThruster.stl](assets/surfboard/generatedThruster.stl) is the default board at 240 stations and 33 points per contour, 2198 in³ (36.0 L), the same volume the sections integrate to within 0.05%.
 
+The fins (`pysurf.fins`) come from the reference STL's own fins, measured in [validation/board/](validation/board/referenceFins.py). Its three fins are one rigid fin: a symmetric foil 0.43 in thick, elliptic across its chord, standing 4.69 in below the bottom on a 3.88 in base. pySurf keeps that shape as a template, the edges and thickness tabulated over the depth below the bottom. Each fin's base follows the board's bottom at its own station, so fin and board meet without gap or overlap, and each fin is a closed body of its own. The thruster takes the STL's placement:
+
+- side fins 11.17 in from the tail to the base's trailing edge, 1.67 in in from the rail, toed in 2.05°;
+- the centre fin 3.49 in from the tail.
+
+Cant is an input and 0 by default. The STL's fins lean 1.1 to 1.7° about the board's axis, but the centre fin leans with them, so the lean reads as a modeling artifact. On the default board the side fins match the STL's in base chord and depth, their volume within 0.7% and their centroid's depth within 0.005 in. That is a calibration to the board the template came from. The STL's centre fin stands 0.26 in shallower in its box than the template's. The twin, quad and single layouts follow shaper practice and are not calibrated.
+
+`massProperties` gives the mass, centre of mass and inertia tensor of the board and fins from their closed surfaces; the board's and fins' densities are required inputs. `surfacePoints` and `signedDistance` give, in SI units, points over the outside at a set spacing and the distance to the body, positive in the water, for a board coupled to the water.
+
+Only the `aggressive` rocker preset builds a board. The `flat` and `medium` presets put the deck below the bottom at the nose, and generating either raises `GeometryError`; their values need replacing.
+
 ```python
 from pysurf import Surfboard
 
 board = Surfboard(totalLength = 6.0, maxWidth = 20.0, midpointThickness = 2.5,
-                  noseShape = 'point', tailShape = 'round', rockerProfile = 'aggressive')
+                  noseShape = 'point', tailShape = 'round', rockerProfile = 'aggressive', finConfig = 'thruster')
 board.plotsEnabled = True
 board.generateGeometry()
-board.exportGeometry('board.stl')            # closed surface, in inches by default
+board.exportGeometry('board.stl', includeFins = True)       # closed surfaces, in inches by default
+properties = board.massProperties(boardDensity = 100.0, finDensity = 1600.0)['total']   # kg/m^3 in; kg, m out
 ```
 
-Length is in feet; width and thickness are in inches.
+Length is in feet; width and thickness are in inches. The densities above are placeholders: a board is a foam core in a fibreglass skin, and its mean density should come from its weight and volume.
 
 ---
 
@@ -517,7 +529,7 @@ python -m pysurf.WaterSim   # Run default sloshing tank
 
 | Module | Purpose |
 | --- | --- |
-| `geometryTools` | Curve and surface math: Bezier construction and subdivision, offsets, intersections, fillets, arc-length resampling, revolution, rotation |
+| `geometryTools` | Curve and surface math: Bezier construction and subdivision, offsets, intersections, fillets, arc-length resampling, revolution, rotation; a closed mesh's mass properties, even points over its surface and its signed distance |
 | `figures` | Every figure, described once as a dataclass and drawn by both Matplotlib and Plotly: board profiles against the reference photographs, cross sections, and the 3D surface. `exportInteractiveFigures` writes the HTML companions; `PYSURF_HEADLESS=1` suppresses every window |
 | `palette` | The Surfy Pastels palette every figure is drawn in: sand and seafoam by default, night ocean with `PYSURF_FIGURE_MODE=dark`; nineteen named colors and the ocean, sunset and deviation colormaps |
 | `exports` | Binary STL from structured grids and triangle lists; delimited text |
@@ -551,13 +563,15 @@ repo_root/
 ├── tests/                           pytest suite; `-m slow` runs the validation cases
 ├── tools/rendering/                 Saved frames drawn as a water surface with spray, foam and bubbles, to mp4 or stills, or meshed to .glb, .ply, .obj or .stl (GPU)
 ├── validation/gpuSph/               The δ-SPH breaking-wave model's validation runs (GPU hours each), their references, DualSPHysics's cross-check runs and the results
+├── validation/board/                The reference thruster's fins measured: the template and placement the fins are calibrated to
 ├── validation/overturning/          The boundary element model's runs outside the suite: the smoothing diagnostic and the steep reef face
 ├── validation/rendering/            Where the whitewater starts on the Surf Ranch run, against the breaking tracker
 │
 └── src/
     └── pysurf/
         ├── __init__.py              Package facade: `from pysurf import Surfboard`
-        ├── Surfboard.py             Parametric board: presets, profiles, cross sections
+        ├── Surfboard.py             Parametric board: presets, profiles, cross sections, mass properties
+        ├── fins.py                  Fin template, placement, layouts and closed meshes on the bottom
         ├── OverturningWave.py       Plunging jet over any bed, potential flow (BEM)
         ├── SplashUp.py              The overturn through jet impact: BEM handed to SPH, in 2D or extruded in 3D
         ├── PeelingWave.py           A breaker peeling along an oblique reef: BEM slices handed to 3D SPH plane by plane
@@ -613,7 +627,7 @@ python -m pytest            # unit and verification tests, about 2 minutes
 python -m pytest -m slow    # validation runs, about two hours
 ```
 
-The suite runs headless and needs no install: `pyproject.toml` puts `src/` on the path. The unit tests cover the shared modules, the board's input rules, figures and cross sections (against the reference thruster's STL), the wave theory against its closed forms and limits, each SPH equation against its closed form or a conservation law, the breaking measures on constructed particle arrangements, and a short breaking-wave run through to the GIF. The SGN solver is checked against a lake at rest, Ritter's dam break, the SGN standing-wave frequency and its exact solitary wave, and its wave source, absorbing layer and improved dispersion against linear theory. The boundary element solver is checked against quadrature, an exact harmonic field and the Airy standing-wave period, its jet measures against a constructed jet over a tube, and the flow it hands to SPH (velocity and pressure inside the water) against exact harmonic fields. The hand-off to SPH is checked on still water, on a jet over an empty tube, and on a solitary wave's mass flux; the hand-off from SGN against a linear progressive wave's potential, and its walls against a bore. The slow tests are the validation cases in the tables above: the sloshing period, the solitary celerity, the Grilli breaking point for all three models, the Synolakis runup, the overturn at jet impact against the DNS of Feddersen et al. (2024) and the potential flow scaling of Pick and Feddersen (2026), the SPH continuation against the potential flow over the last tenth of a second before the jet lands, the energy it loses in active breaking against the DNS of Mostert and Deike (2020), the reef overturn against the flume of Blenkinsopp and Chaplin (2008), the exact solitary wave against Clamond and Dutykh (2013), and 2D slices stacked across a ridge against the 2D and 3D overturns of Guyenne and Grilli (2006). The GPU SPH backend repeats four of them against the CPU backends: the sloshing period and the solitary celerity within 0.12%, the energy lost in breaking within the 1.3% spread rounding alone gives that chaotic flow, and the peel's plane energies to five figures. Two slow checks are consistency checks rather than validations: the 3D SPH path, extruded across a periodic channel, against its own 2D path, and the peeling wave against what its construction requires (the incident wave travelling unchanged, a steady peel, each plane repeating the 2D splash-up). The compiled SPH backend is checked against the array formulation to rounding, function by function and over a run; the GPU backend to float32 rounding, function by function on Warp's CPU device and on CUDA, over a run against the compiled backend, with its device-resident steps against its host steps, and on a still tank. `examples/gpuBackend/` shows the splash-up, the peel and the A-frame run on both, side by side. The δ-SPH scheme's terms are each checked against a closed form or a conservation law. The other checks cover:
+The suite runs headless and needs no install: `pyproject.toml` puts `src/` on the path. The unit tests cover the shared modules, the board's input rules, figures and cross sections (against the reference thruster's STL), its fins (closed, on the bottom, clear of one another for every nose, tail and fin setup, and against the STL's fins), its mass properties (against a box's and a cylinder's closed forms and against trimesh's), its surface points (spacing and coverage) and signed distance (against a sphere's), the wave theory against its closed forms and limits, each SPH equation against its closed form or a conservation law, the breaking measures on constructed particle arrangements, and a short breaking-wave run through to the GIF. The SGN solver is checked against a lake at rest, Ritter's dam break, the SGN standing-wave frequency and its exact solitary wave, and its wave source, absorbing layer and improved dispersion against linear theory. The boundary element solver is checked against quadrature, an exact harmonic field and the Airy standing-wave period, its jet measures against a constructed jet over a tube, and the flow it hands to SPH (velocity and pressure inside the water) against exact harmonic fields. The hand-off to SPH is checked on still water, on a jet over an empty tube, and on a solitary wave's mass flux; the hand-off from SGN against a linear progressive wave's potential, and its walls against a bore. The slow tests are the validation cases in the tables above: the sloshing period, the solitary celerity, the Grilli breaking point for all three models, the Synolakis runup, the overturn at jet impact against the DNS of Feddersen et al. (2024) and the potential flow scaling of Pick and Feddersen (2026), the SPH continuation against the potential flow over the last tenth of a second before the jet lands, the energy it loses in active breaking against the DNS of Mostert and Deike (2020), the reef overturn against the flume of Blenkinsopp and Chaplin (2008), the exact solitary wave against Clamond and Dutykh (2013), and 2D slices stacked across a ridge against the 2D and 3D overturns of Guyenne and Grilli (2006). The GPU SPH backend repeats four of them against the CPU backends: the sloshing period and the solitary celerity within 0.12%, the energy lost in breaking within the 1.3% spread rounding alone gives that chaotic flow, and the peel's plane energies to five figures. Two slow checks are consistency checks rather than validations: the 3D SPH path, extruded across a periodic channel, against its own 2D path, and the peeling wave against what its construction requires (the incident wave travelling unchanged, a steady peel, each plane repeating the 2D splash-up). The compiled SPH backend is checked against the array formulation to rounding, function by function and over a run; the GPU backend to float32 rounding, function by function on Warp's CPU device and on CUDA, over a run against the compiled backend, with its device-resident steps against its host steps, and on a still tank. `examples/gpuBackend/` shows the splash-up, the peel and the A-frame run on both, side by side. The δ-SPH scheme's terms are each checked against a closed form or a conservation law. The other checks cover:
 
 - the starts: bed-fitted columns, the jitter, and the packing coming to rest;
 - splitting and merging: mass, momentum and the sections' water;
@@ -660,7 +674,9 @@ The δ-SPH validation runs in the tables above (Grilli's breaking point, the Sur
 - [ ] Crest refinement with daughters at half the smoothing length
 - [ ] Give the SPH splash-up an air phase, so the tube's air cushions its collapse
 - [ ] Saved frames drawn as a reconstructed water surface instead of particle discs
-- [ ] Fins on the generated board, and the board riding the SPH wave: its motion from the water's forces, the water feeling the board
+- [X] Fins on the generated board, calibrated to the reference thruster's, with the board's mass properties and the surface points and signed distance a coupling needs
+- [ ] Replacement values for the `flat` and `medium` rocker presets, which put the deck below the bottom
+- [ ] The board riding the SPH wave: its motion from the water's forces, the water feeling the board
 - [ ] SGN breaking that dissipates as a plunging breaker does on a steep reef, bringing the reef train's reflection and transmission to the flume's
 - [ ] Validate the shape of the splash-up against laboratory profiles of a breaking solitary wave
 - [ ] A breaking-height reference firmer than the video on Quiroga and Cheung's (2013) steep reef face, where both models fail high against the video but the boundary element model agrees with the flume's gauges; the thesis's gauge figures for the 0, 0.2 and 0.3 m flats

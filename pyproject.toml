@@ -14,6 +14,8 @@ dependencies = [
     "plotly>=5.18",
     "pint>=0.24",
     "trimesh>=4.0",
+    # trimesh's proximity and ray queries (the board's signed distance, its tests' fit checks)
+    "rtree>=1.0",
 ]
 
 [project.optional-dependencies]

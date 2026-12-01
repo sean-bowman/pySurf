@@ -24,7 +24,12 @@ Validation:
     percent, and within 2.0 percent rms (worst point 3.7 percent) toward the tips;
     tests/testSurfboardSections.py checks it. That is a calibration to the board the exponents
     came from: no independent section data are in the repository, and a board of another type
-    takes the thruster's sections.
+    takes the thruster's sections. The fins (pysurf.fins) are a calibration to the same STL's
+    fins; tests/testFins.py checks them.
+
+The fins are closed bodies of their own whose bases lie on the bottom, as the reference STL's do;
+mass properties, surface points and the signed distance take the board and its fins together, in
+SI units, for a board coupled to the water.
 
 Sean Bowman [04/01/2026]
 
@@ -36,12 +41,15 @@ import os
 # Third-party imports
 import numpy as np
 import matplotlib.pyplot as plt
+from matplotlib.path import Path as PlanPath
 from scipy.interpolate import PchipInterpolator
+from scipy.spatial import cKDTree
 
 # Local imports
-from pysurf import exports, figures, palette
+from pysurf import exports, figures, fins, palette
 from pysurf.errors import GeometryError, InvalidInputError
-from pysurf.geometryTools import bezierCurve, bezierSubdivide, bezierEval
+from pysurf.geometryTools import (bezierCurve, bezierSubdivide, bezierEval, combineMassProperties, evenSurfacePoints,
+                                  meshMassProperties, signedDistance)
 from pysurf.units import convert
 from pysurf.validation import applyRules, arrayRule, choiceRule, numericRule
 
@@ -111,6 +119,10 @@ class Surfboard:
         rockerMag                : list: Bezier handle magnitudes [dep, arr] for rocker  (default [0.35, 0.35])
         showControlPoints        : bool: overlay Bezier control points in plotGeometry (default True)
         numCrossSectionPoints    : int: lateral points per deck and bottom contour (default 200)
+
+        Fins (overridable):
+        finLayout                : list[fins.FinPlacement] | None: the fins and where they sit; None takes
+                                   the finConfig preset (pysurf.fins.finLayout)
 
         Cross-section shape (overridable; fitted to the reference thruster STL):
         sectionStations          : list: stations along the board, fractions of the length from the tail
@@ -299,9 +311,13 @@ class Surfboard:
         self.plotsEnabled          = False
         self.showControlPoints     = True
 
+        # The fins; None takes the finConfig preset when the geometry is generated
+        self.finLayout = None
+
         # Create placeholders for the geometry data
         self.geometryData      = None
         self.referenceGeometry = None
+        self.fins              = []
 
     #------------------------------------------------------------------------------#
     # -- Private Methods -- #
@@ -737,6 +753,49 @@ class Surfboard:
             'bottomZ' : bottomZ,
         }
 
+    def _generateFins(self) -> list[dict]:
+
+        '''
+
+        Builds each fin of the layout on the board's bottom (`pysurf.fins.finMesh`), in feet.
+
+        Returns:
+        --------
+        list[dict] : per fin, 'placement', 'vertices' (N, 3) [ft], 'faces' (M, 3), 'baseFaces' (M,)
+            marking the cap that lies on the bottom, and 'baseOutline' (K, 2) the cap's outline in plan [ft]
+
+        Raises:
+        -------
+        GeometryError : If a fin's base reaches the rail or overlaps another fin's base.
+
+        '''
+
+        data = self.geometryData
+        perFoot = convert(1.0, 'ft', 'in')
+        layout = self.finLayout if self.finLayout is not None else fins.finLayout(self.finConfig)
+
+        # The fins work in inches; the board's frame and surfaces are in feet
+        def bottomInches(x, y):
+            return perFoot * self.bottomHeight(np.asarray(x) / perFoot, np.asarray(y) / perFoot)
+
+        def halfWidthInches(x):
+            return perFoot * np.interp(np.asarray(x) / perFoot, data['xBoardOutline'], data['rBoardOutline'])
+
+        built = []
+        for placement in layout:
+            mesh = fins.finMesh(placement, bottomInches, halfWidthInches)
+            built.append({'placement': placement, 'vertices': mesh['vertices'] / perFoot, 'faces': mesh['faces'],
+                          'baseFaces': mesh['baseFaces'], 'baseOutline': mesh['baseOutline'] / perFoot})
+
+        # Two fins whose bases overlap on the bottom would cut into each other
+        for first in range(len(built)):
+            for second in range(first + 1, len(built)):
+                outlineA, outlineB = built[first]['baseOutline'], built[second]['baseOutline']
+                if PlanPath(outlineA).contains_points(outlineB).any() or PlanPath(outlineB).contains_points(outlineA).any():
+                    raise GeometryError(f'Fins {first} and {second} overlap on the bottom.')
+
+        return built
+
     def generateGeometry(self):
         
         '''
@@ -774,6 +833,9 @@ class Surfboard:
 
         # Append the generated geometry to the geometry data dictionary for potential export or plotting
         self.geometryData.update(crossSectionData)
+
+        # Fourth: the fins, each on the bottom it now has
+        self.fins = self._generateFins()
 
         # If plots are enabled
         if self.plotsEnabled:
@@ -825,16 +887,132 @@ class Surfboard:
             return deck[0], bottom[0]
         return deck, bottom
 
-    def exportGeometry(self, filePath: str, units: str = 'in') -> str:
+    def bottomHeight(self, x, y) -> np.ndarray:
 
         '''
 
-        Writes the board to a binary STL file as one closed surface. Each station's section becomes
-        a loop out along the right deck to the rail, back along the right bottom, out along the left
+        Height of the board's bottom at plan positions (x, y), point by point, from the same section
+        formula the cross sections are built from (`crossSectionShape`): the bottom rocker plus the
+        local thickness times the bottom share at |y| over the local half-width. Beyond the rail it
+        holds the rail apex's height.
+
+        Parameters:
+        -----------
+        x, y : float or np.ndarray
+            Plan positions [ft], x from the tail and y from the stringer
+
+        Returns:
+        --------
+        np.ndarray : z of the bottom [ft], shaped like x and y broadcast together
+
+        Raises:
+        -------
+        GeometryError : If the geometry has not been generated.
+
+        '''
+
+        data = self.geometryData
+        if data is None or 'xRockerTop' not in data:
+            raise GeometryError('The board has no bottom yet: call generateGeometry() first.')
+        x, y = np.broadcast_arrays(np.asarray(x, dtype = float), np.asarray(y, dtype = float))
+        top = np.interp(x, data['xRockerTop'], data['rRockerTop'])
+        bottom = np.interp(x, data['xRockerBottom'], data['rRockerBottom'])
+        halfWidth = np.interp(x, data['xBoardOutline'], data['rBoardOutline'])
+        eta = np.clip(np.abs(y) / np.maximum(halfWidth, 1e-12), 0.0, 1.0)
+        fraction = np.clip(x / data['xRockerTop'][-1], 0.0, 1.0)
+        exponent = PchipInterpolator(np.asarray(self.sectionStations, dtype = float),
+                                     np.asarray(self.bottomFlatness, dtype = float))(fraction)
+        share = self.railApexFrac * (1.0 - np.sqrt(np.clip(1.0 - eta**exponent, 0.0, 1.0)))
+
+        return bottom + (top - bottom) * share
+
+    def _boardSurface(self) -> tuple[np.ndarray, np.ndarray]:
+
+        '''
+
+        The board's closed surface from its cross sections [ft]. Each station's section becomes a
+        loop out along the right deck to the rail, back along the right bottom, out along the left
         bottom and back along the left deck, and the loops join station to station from tail to
         nose. An end with width, such as a squash tail or the nose tip's last fraction of an inch,
         is closed with a fan of triangles; an end of zero width folds onto the line between deck and
         bottom and closes without one. Facet normals point out of the board.
+
+        Returns:
+        --------
+        tuple : vertices (N, 3) [ft], faces (M, 3)
+
+        Raises:
+        -------
+        GeometryError : If the board has no cross sections yet.
+
+        '''
+
+        data = self.geometryData
+        if data is None or 'deckZ' not in data:
+            raise GeometryError('The board has no cross sections: call generateGeometry() first.')
+
+        deckY, deckZ = np.asarray(data['deckY']), np.asarray(data['deckZ'])
+        bottomY, bottomZ = np.asarray(data['bottomY']), np.asarray(data['bottomZ'])
+
+        # One loop per station from the deck centerline, each point once: the rail apexes and the
+        # bottom centerline are shared by the contours that meet there
+        loopY = np.concatenate([deckY, bottomY[:, -2::-1], -bottomY[:, 1:-1], -deckY[:, :0:-1]], axis = 1)
+        loopZ = np.concatenate([deckZ, bottomZ[:, -2::-1], bottomZ[:, 1:-1], deckZ[:, :0:-1]], axis = 1)
+        loopY[loopY == 0.0] = 0.0       # no negative zeros, so both halves' centerline points coincide
+        stations, count = loopY.shape
+        loopX = np.repeat(np.asarray(data['deckX'])[:, :1], count, axis = 1)
+        vertices = np.stack([loopX, loopY, loopZ], axis = -1).reshape(-1, 3)
+
+        # Two triangles between each pair of neighboring loops
+        i, j = np.meshgrid(np.arange(stations - 1), np.arange(count), indexing = 'ij')
+        here, ahead = i * count + j, i * count + (j + 1) % count
+        faces = [np.stack([here, here + count, ahead + count], axis = -1).reshape(-1, 3),
+                 np.stack([here, ahead + count, ahead], axis = -1).reshape(-1, 3)]
+
+        # A section of no width folds onto a line where the left half lies on the right: its left
+        # points become the right ones, so the surface closes by its indices without merging
+        # points that nearly coincide where the deck is flat
+        sectionPoints = deckY.shape[1]
+        local = np.arange(count)
+        local[2 * sectionPoints - 1:3 * sectionPoints - 3] = 2 * sectionPoints - 2 - np.arange(1, sectionPoints - 1)
+        local[3 * sectionPoints - 3:] = np.arange(sectionPoints - 1, 0, -1)
+        remap = np.arange(stations * count)
+        foldTolerance = convert(1e-5, 'in', 'ft')
+        for station in np.flatnonzero(deckY[:, -1] <= 0.0):
+            remap[station * count + np.arange(count)] = station * count + local
+            # Along the fold, points nearer than 1e-5 in (where a flat deck barely leaves the centerline)
+            # become one, which a float32 STL would merge anyway; the triangles they flatten are dropped
+            heights = np.concatenate([deckZ[station], bottomZ[station, -2::-1]])
+            first = 0
+            for point in range(1, heights.size):
+                if abs(heights[point] - heights[first]) < foldTolerance:
+                    remap[remap == station * count + point] = station * count + first
+                else:
+                    first = point
+        faces = [remap[block] for block in faces]
+
+        # Fans over the ends that have width, from a point midway up the end's thickness
+        for station, flip in ((0, False), (stations - 1, True)):
+            if deckY[station, -1] <= 0.0:
+                continue
+            center = np.array([loopX[station, 0], 0.0, 0.5 * (deckZ[station, 0] + bottomZ[station, 0])])
+            vertices = np.vstack([vertices, center])
+            ring = station * count + np.arange(count)
+            fan = np.stack([np.full(count, len(vertices) - 1), ring, np.roll(ring, -1)], axis = -1)
+            faces.append(fan[:, ::-1] if flip else fan)
+
+        faces = np.vstack(faces)
+        flat = (faces[:, 0] == faces[:, 1]) | (faces[:, 1] == faces[:, 2]) | (faces[:, 2] == faces[:, 0])
+
+        return vertices, faces[~flat]
+
+    def exportGeometry(self, filePath: str, units: str = 'in', includeFins: bool = False) -> str:
+
+        '''
+
+        Writes the board to a binary STL file as one closed surface (`_boardSurface`), and with
+        `includeFins` each fin as a closed surface of its own whose base lies on the bottom, as the
+        reference thruster's STL holds its bodies. Facet normals point out of every body.
 
         Parameters:
         -----------
@@ -842,6 +1020,8 @@ class Surfboard:
             Output path; '.stl' is appended when it has no extension, and missing folders are made
         units : str
             Length unit the file is written in: 'in', 'mm' or 'ft' (default 'in')
+        includeFins : bool
+            Also write the fins (default False)
 
         Returns:
         --------
@@ -853,47 +1033,156 @@ class Surfboard:
 
         '''
 
-        data = self.geometryData
-        if data is None or 'deckZ' not in data:
-            raise GeometryError('The board has no cross sections to export: call generateGeometry() first.')
-
         scale = convert(1.0, 'ft', units)
-        deckY, deckZ = np.asarray(data['deckY']), np.asarray(data['deckZ'])
-        bottomY, bottomZ = np.asarray(data['bottomY']), np.asarray(data['bottomZ'])
-
-        # One loop per station from the deck centerline, each point once: the rail apexes and the
-        # bottom centerline are shared by the contours that meet there
-        loopY = np.concatenate([deckY, bottomY[:, -2::-1], -bottomY[:, 1:-1], -deckY[:, :0:-1]], axis = 1)
-        loopZ = np.concatenate([deckZ, bottomZ[:, -2::-1], bottomZ[:, 1:-1], deckZ[:, :0:-1]], axis = 1)
-        loopY[loopY == 0.0] = 0.0       # no negative zeros, so both halves' centerline points coincide
-        stations, count = loopY.shape
-        loopX = np.repeat(np.asarray(data['deckX'])[:, :1], count, axis = 1)
-        vertices = scale * np.stack([loopX, loopY, loopZ], axis = -1).reshape(-1, 3)
-
-        # Two triangles between each pair of neighboring loops
-        i, j = np.meshgrid(np.arange(stations - 1), np.arange(count), indexing = 'ij')
-        here, ahead = i * count + j, i * count + (j + 1) % count
-        faces = [np.stack([here, here + count, ahead + count], axis = -1).reshape(-1, 3),
-                 np.stack([here, ahead + count, ahead], axis = -1).reshape(-1, 3)]
-
-        # Fans over the ends that have width, from a point midway up the end's thickness
-        for station, flip in ((0, False), (stations - 1, True)):
-            if deckY[station, -1] <= 0.0:
-                continue
-            center = scale * np.array([loopX[station, 0], 0.0, 0.5 * (deckZ[station, 0] + bottomZ[station, 0])])
-            vertices = np.vstack([vertices, center])
-            ring = station * count + np.arange(count)
-            fan = np.stack([np.full(count, len(vertices) - 1), ring, np.roll(ring, -1)], axis = -1)
-            faces.append(fan[:, ::-1] if flip else fan)
+        bodies = self.bodyMeshes(units = 'ft') if includeFins else [dict(zip(('vertices', 'faces'), self._boardSurface()))]
+        vertices, faces, offset = [], [], 0
+        for body in bodies:
+            vertices.append(scale * body['vertices'])
+            faces.append(body['faces'] + offset)
+            offset += len(body['vertices'])
 
         if not os.path.splitext(filePath)[1]:
             filePath += '.stl'
         folder = os.path.dirname(filePath)
         if folder:
             os.makedirs(folder, exist_ok = True)
-        exports.writeStl(filePath, vertices, np.vstack(faces))
+        exports.writeStl(filePath, np.vstack(vertices), np.vstack(faces))
 
         return filePath
+
+    def bodyMeshes(self, units: str = 'm') -> list[dict]:
+
+        '''
+
+        The board and each fin as closed, outward triangle meshes.
+
+        Parameters:
+        -----------
+        units : str
+            Length unit of the vertices: 'm' (default), 'mm', 'in' or 'ft'
+
+        Returns:
+        --------
+        list[dict] : the board first, then the fins; each with 'name', 'vertices' (N, 3), 'faces'
+            (M, 3) and 'baseFaces' (M,), which marks a fin's cap on the bottom (none on the board)
+
+        '''
+
+        scale = convert(1.0, 'ft', units)
+        vertices, faces = self._boardSurface()
+        bodies = [{'name': 'board', 'vertices': scale * vertices, 'faces': faces, 'baseFaces': np.zeros(len(faces), dtype = bool)}]
+        for index, fin in enumerate(self.fins):
+            bodies.append({'name': f'fin {index}', 'vertices': scale * fin['vertices'], 'faces': fin['faces'],
+                           'baseFaces': fin['baseFaces']})
+
+        return bodies
+
+    def massProperties(self, boardDensity: float, finDensity: float) -> dict:
+
+        '''
+
+        Mass, centre of mass and inertia tensor of the board and its fins, each of uniform density,
+        from their closed surfaces (`geometryTools.meshMassProperties`). A real board is a foam core
+        in a fibreglass skin, so a uniform board density is an average over the board's volume.
+
+        Parameters:
+        -----------
+        boardDensity : float
+            The board's mean density [kg/m^3]
+        finDensity : float
+            The fins' density [kg/m^3]
+
+        Returns:
+        --------
+        dict : 'board', 'fins' (list) and 'total', each with 'volume' [m^3], 'mass' [kg],
+            'centreOfMass' (3,) [m] and 'inertia' (3, 3) about its centre of mass [kg m^2], in the
+            board's frame: x from the tail, y toward the right rail, z up
+
+        '''
+
+        if boardDensity <= 0.0 or finDensity <= 0.0:
+            raise InvalidInputError('Densities must be positive.', parameterName = 'boardDensity',
+                                    value = (boardDensity, finDensity), validRange = '> 0 kg/m^3')
+        bodies = self.bodyMeshes(units = 'm')
+        board = meshMassProperties(bodies[0]['vertices'], bodies[0]['faces'], boardDensity)
+        finParts = [meshMassProperties(body['vertices'], body['faces'], finDensity) for body in bodies[1:]]
+
+        return {'board': board, 'fins': finParts, 'total': combineMassProperties([board] + finParts)}
+
+    def surfacePoints(self, spacing: float, seed: int = 0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+
+        '''
+
+        Points over the outside of the board and its fins, no two closer than 0.8 of `spacing`, with
+        the outward normal at each, for boundary particles (`geometryTools.evenSurfacePoints`). The
+        fins' base caps and the bottom under them are inside the body and carry none.
+
+        Parameters:
+        -----------
+        spacing : float
+            Target spacing [m]
+        seed : int
+            Seed of the random candidates, so a call repeats exactly
+
+        Returns:
+        --------
+        tuple : points (N, 3) [m], unit normals (N, 3), and the body each lies on (N,): 0 for the
+            board, then the fins in `bodyMeshes` order
+
+        '''
+
+        bodies = self.bodyMeshes(units = 'm')
+        perMetre = convert(1.0, 'ft', 'm')
+        points, normals, owners = [], [], []
+        for index, body in enumerate(bodies):
+            keep = ~body['baseFaces']
+            found, normal = evenSurfacePoints(body['vertices'], body['faces'][keep], spacing, seed = seed + index)
+            if index == 0:
+                # The bottom under each fin's base belongs to the fin's inside
+                under = np.zeros(len(found), dtype = bool)
+                for fin in self.fins:
+                    under |= PlanPath(fin['baseOutline'] * perMetre).contains_points(found[:, :2]) & (normal[:, 2] < 0.0)
+                found, normal = found[~under], normal[~under]
+            points.append(found)
+            normals.append(normal)
+            owners.append(np.full(len(found), index))
+        points, normals, owners = np.vstack(points), np.vstack(normals), np.concatenate(owners)
+
+        # Where a fin meets the bottom, points of the two bodies may sit closer than the spacing allows
+        pairs = cKDTree(points).query_pairs(0.8 * spacing, output_type = 'ndarray')
+        drop = np.zeros(len(points), dtype = bool)
+        for first, second in pairs:
+            if not drop[first] and not drop[second]:
+                drop[second] = True
+
+        return points[~drop], normals[~drop], owners[~drop]
+
+    def signedDistance(self, points: np.ndarray) -> np.ndarray:
+
+        '''
+
+        Distance from each point to the surface of the board and its fins, positive in the water and
+        negative inside the body (`geometryTools.signedDistance` on the closed meshes together).
+
+        Parameters:
+        -----------
+        points : np.ndarray
+            Positions (N, 3) [m] in the board's frame
+
+        Returns:
+        --------
+        np.ndarray : signed distance (N,) [m]
+
+        '''
+
+        bodies = self.bodyMeshes(units = 'm')
+        vertices, faces, offset = [], [], 0
+        for body in bodies:
+            vertices.append(body['vertices'])
+            faces.append(body['faces'] + offset)
+            offset += len(body['vertices'])
+
+        return signedDistance(np.vstack(vertices), np.vstack(faces), points)
 
     def plotGeometry(self, show3D: bool = False) -> None:
 
