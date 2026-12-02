@@ -712,6 +712,27 @@ def pistonTransferFunction(kd: ArrayLike) -> np.ndarray:
 
     return np.where(twoKd > 50.0, 2.0, ratio)
 
+def flapTransferFunction(kd: ArrayLike) -> np.ndarray:
+
+    '''
+
+    Biesel's transfer function for a flap hinged at the bed,
+    H/S = 4 (sinh kd / kd) (kd sinh kd - cosh kd + 1) / (sinh 2kd + 2kd).
+
+    H is the generated wave height and S the flap's stroke at the still-water level (peak to
+    peak). The ratio is kd / 2 in shallow water and tends to 2 (1 - 1/kd) in deep water. Above
+    kd = 25 the hyperbolic terms are their exponential parts to double precision, so that limit is
+    taken there.
+
+    '''
+
+    kd = np.asarray(kd, dtype = float)
+    bounded = np.minimum(kd, 25.0)
+    ratio = (4.0 * np.sinh(bounded) / bounded * (bounded * np.sinh(bounded) - np.cosh(bounded) + 1.0)
+             / (np.sinh(2.0 * bounded) + 2.0 * bounded))
+
+    return np.where(kd > 25.0, 2.0 * (1.0 - 1.0 / np.maximum(kd, 25.0)), ratio)
+
 def sloshingFrequency(width: float, depth: float, mode: int = 1, gravity: float = constants.gravity) -> float:
 
     '''

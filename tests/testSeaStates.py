@@ -21,6 +21,9 @@ Checks of pysurf.seaStates, roadmap item 17b and 17c, set before they were built
                     Stewart's bichromatic closed form; a NewWave group's crest at its focus and its
                     profile the spectrum's normalized autocorrelation
     programs        crest times and heights where the program puts them, within 1e-9
+    reflection      Mansard and Funke's separation recovering the incident amplitude and K_r of
+                    0, 0.1 and 0.5 within 1e-6 from synthetic waves at kd 0.2 to 2.8 (roadmap
+                    item 18, check 4)
 
 All are checks of the implementation; the bound long wave is validated in roadmap item 19.
 
@@ -203,3 +206,27 @@ def testTheFiringProgramPutsItsCrestsWhereItSays():
         eta = program.surfaceElevation(window)
         assert float(program.surfaceElevation(np.array([time]))[0]) == pytest.approx(height, abs = 1e-9), time
         assert window[np.argmax(eta)] == pytest.approx(time, abs = 1e-9 + 1e-4), time
+
+#----------------------------------------------------------------------#
+# -- Reflection Analysis -- #
+#----------------------------------------------------------------------#
+
+@pytest.mark.parametrize('period', [1.0, 2.0, 5.0, 8.0])
+@pytest.mark.parametrize('reflection', [0.0, 0.1, 0.5])
+def testTheGaugeTripletSeparatesIncidentAndReflectedWaves(period, reflection):
+
+    depth = 0.7
+    omega = 2.0 * math.pi / period
+    k = float(dispersionWavenumber(omega, depth))
+    length = 2.0 * math.pi / k
+    positions = np.array([3.0, 3.0 + length / 10.0, 3.0 + length / 4.0])
+    step = period / 64.0
+    t = np.arange(64 * 20) * step
+    records = np.array([0.05 * np.cos(k * x - omega * t + 0.3) + reflection * 0.05 * np.cos(-k * x - omega * t + 1.1)
+                        for x in positions])
+    result = seaStates.reflectionAnalysis(records, positions, step, depth)
+    peak = int(np.argmin(np.abs(result['frequency'] - 1.0 / period)))
+
+    assert result['incident'][peak] == pytest.approx(0.05, rel = 1e-6)
+    assert result['reflected'][peak] / result['incident'][peak] == pytest.approx(reflection, abs = 1e-6)
+    assert result['reflectionCoefficient'] == pytest.approx(reflection, abs = 1e-6)

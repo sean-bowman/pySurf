@@ -23,6 +23,7 @@ programs of surf pools.
                 group speed
     programs    a surf pool's firing program: waves of given height and kind (exact solitary waves
                 or periodic packets) reaching a reference point at given times
+    reflection  incident and reflected waves separated from three gauges (Mansard and Funke 1980)
 
 Directions follow pySurf's frame: the angle a component travels toward, from +x counterclockwise.
 
@@ -47,6 +48,8 @@ Mitsuyasu, H. et al. (1975) -- Observations of the directional spectrum of ocean
     cloverleaf buoy, J. Phys. Oceanogr. 5(4), 750-760.
 Tromans, P.S., Anaturk, A.R. & Hagemeijer, P. (1991) -- A new model for the kinematics of large
     ocean waves: application as a design wave, Proc. First Int. Offshore and Polar Eng. Conf.
+Mansard, E.P.D. & Funke, E.R. (1980) -- The measurement of incident and reflected spectra using a
+    least squares method, Proc. 17th Int. Conf. Coastal Engineering, Sydney.
 Longuet-Higgins, M.S. & Stewart, R.W. (1962) -- Radiation stress and mass transport in gravity
     waves, with application to 'surf beats', J. Fluid Mech. 13(4), 481-504.
 
@@ -542,3 +545,66 @@ class FiringProgram:
                 total += 0.5 * wave.height * envelope * np.cos(omega * (t - wave.time))
 
         return total
+
+#----------------------------------------------------------------------#
+# -- Reflection Analysis -- #
+#----------------------------------------------------------------------#
+
+def reflectionAnalysis(records: np.ndarray, positions: np.ndarray, timeStep: float, depth: float,
+                       frequencyBand: tuple | None = None, gravity: float = constants.gravity) -> dict:
+
+    '''
+
+    Incident and reflected waves separated from three gauges along the direction of travel, by
+    Mansard and Funke's (1980) least squares: at each frequency of the records' Fourier transform
+    the three complex amplitudes are fitted by an incident wave travelling toward +x and a
+    reflected one toward -x, each with its wavenumber from linear dispersion. Frequencies where the
+    gauge spacing makes the fit singular (the system's condition number over 1e3) are left out.
+
+    Parameters:
+    -----------
+    records : np.ndarray
+        Surface elevation at the three gauges (3, N) [m], sampled every timeStep, best over a
+        whole number of wave periods
+    positions : np.ndarray
+        The gauges' x (3,) [m]; Mansard and Funke advise x2 - x1 near L / 10 and x3 - x1 between
+        L / 6 and L / 3, not L / 5 or 3 L / 10
+    timeStep : float
+        [s]
+    depth : float
+        Still-water depth at the gauges [m]
+    frequencyBand : tuple | None
+        (low, high) [Hz] over which the reflection coefficient is taken; every resolved frequency
+        by default
+
+    Returns:
+    --------
+    dict : 'frequency' [Hz], 'incident' and 'reflected' amplitudes [m] per frequency (NaN where
+        singular), and 'reflectionCoefficient', sqrt(sum reflected^2 / sum incident^2) over the band
+
+    '''
+
+    records = np.asarray(records, dtype = float)
+    positions = np.asarray(positions, dtype = float)
+    if records.shape[0] != 3 or positions.shape != (3,):
+        raise InvalidInputError('The analysis takes three gauges.', parameterName = 'records', value = records.shape,
+                                validRange = '(3, N)')
+    samples = records.shape[1]
+    transforms = np.fft.rfft(records, axis = 1)
+    frequency = np.fft.rfftfreq(samples, timeStep)
+    incident = np.full(frequency.size, np.nan)
+    reflected = np.full(frequency.size, np.nan)
+    for index in range(1, frequency.size - 1):
+        k = float(dispersionWavenumber(2.0 * math.pi * frequency[index], depth, gravity))
+        # numpy's transform takes exp(-i omega t): a cos(k x - omega t + phase) shows as conj(a e^{i(kx + phase)}) / 2
+        system = np.column_stack([np.exp(-1j * k * positions), np.exp(1j * k * positions)])
+        if np.linalg.cond(system) > 1e3:
+            continue
+        solution, *_ = np.linalg.lstsq(system, transforms[:, index], rcond = None)
+        incident[index], reflected[index] = 2.0 * np.abs(solution) / samples
+    band = np.isfinite(incident)
+    if frequencyBand is not None:
+        band &= (frequency >= frequencyBand[0]) & (frequency <= frequencyBand[1])
+    coefficient = math.sqrt(np.sum(reflected[band]**2) / np.sum(incident[band]**2)) if band.any() else math.nan
+
+    return {'frequency': frequency, 'incident': incident, 'reflected': reflected, 'reflectionCoefficient': coefficient}

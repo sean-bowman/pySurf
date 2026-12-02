@@ -9,6 +9,11 @@ The ways a wave enters an SPH simulation.
                         horizontally, with the stroke sized by Biesel's transfer function so the
                         generated wave has the requested height, and Madsen's second harmonic
                         added so it leaves without a free second harmonic
+    paddle signals      the motion a piston or a flap hinged at the bed needs for a given sea:
+                        `LinearPaddleMotion` for any long-crested `seaStates.Sea` (each component
+                        through Biesel's transfer function), `SolitaryPaddleMotion` for an exact
+                        solitary wave (Goring's 1978 mass-flux paddle), `ProgramPaddleMotion` for a
+                        surf pool's firing program
     solitaryWaveFluid   an initial condition: fluid particles laid under a first-order solitary
                         wave already in motion, with the velocity field that carries it
     exactSolitaryWaveFluid
@@ -28,6 +33,8 @@ References:
 -----------
 Biesel, F. & Suquet, F. (1951) -- Les appareils generateurs de houle en laboratoire, La Houille
     Blanche 37(2), 147-165.
+Goring, D.G. (1978) -- Tsunamis: the propagation of long waves onto a shelf, W.M. Keck Laboratory
+    report KH-R-38, California Institute of Technology (the solitary wave paddle).
 Madsen, O.S. (1971) -- On the generation of long waves, J. Geophys. Res. 76(36), 8672-8683.
 Dean, R.G. & Dalrymple, R.A. (1991) -- Water Wave Mechanics for Engineers and Scientists, ch. 6
     (wave makers) and ch. 11 (solitary waves).
@@ -49,6 +56,13 @@ particles, velocities and pressures in every lattice row across the tank. A jitt
 the ordered start's particle count, lies inside the water, and carries the exact flow at each
 particle's final place, in 2D and 3D; `exactSurfaceElevation` matches the surface the flow reads.
 
+The paddle signals are checked against their construction and closed forms: the flap's transfer
+function against its shallow and deep limits within 1e-8 and 2e-10; the linear paddle's Fourier
+amplitudes against a / TF within 1e-14; the solitary paddle's stroke against the wave's volume over
+the depth within 1e-10 and its fastest speed against c H / (d + H) within 3e-9, at H/d 0.1 to 0.6
+(the exact solitary wave's solver stalls near H/d 0.7). Not validated: the waves these signals
+make in an SPH tank (roadmap item 18, checks 5 to 9).
+
 Sean Bowman [10/11/2026]
 
 '''
@@ -62,10 +76,14 @@ from typing import Callable
 
 # Third-party imports
 import numpy as np
+from scipy.integrate import solve_ivp
+from scipy.interpolate import CubicSpline
 
 # Local imports
-from pysurf import waveTheory
+from pysurf import constants, waveTheory
 from pysurf.bathymetry import Bathymetry, HeightField
+from pysurf.errors import InvalidInputError
+from pysurf.seaStates import FiringProgram, Sea
 from pysurf.sphParticles import ParticleSystem, bedFittedPoints, fillRegion, jitterPoints, latticePoints
 
 #----------------------------------------------------------------------#
@@ -234,6 +252,227 @@ class PistonWaveMaker:
         particles.positions[self._paddleMask, 0] = self._restX + self.getDisplacement(time)
         particles.velocities[self._paddleMask] = 0.0
         particles.velocities[self._paddleMask, 0] = self.getVelocity(time)
+
+#----------------------------------------------------------------------#
+# -- Paddle Signals -- #
+#----------------------------------------------------------------------#
+
+def transferFunction(kd: np.ndarray, kind: str) -> np.ndarray:
+
+    '''H/S of a piston or of a flap hinged at the bed (`waveTheory`), S the stroke at the still-water level.'''
+
+    match kind:
+        case 'piston':
+            return waveTheory.pistonTransferFunction(kd)
+        case 'flap':
+            return waveTheory.flapTransferFunction(kd)
+        case _:
+            raise InvalidInputError(f'Unknown paddle {kind!r}.', parameterName = 'kind', value = kind,
+                                    validRange = "'piston' or 'flap'")
+
+def smoothRamp(t: np.ndarray, rampTime: float) -> tuple[np.ndarray, np.ndarray]:
+
+    '''A ramp from 0 to 1 over rampTime, (1 - cos(pi t / T)) / 2, and its rate.'''
+
+    t = np.asarray(t, dtype = float)
+    if rampTime <= 0.0:
+        return np.ones_like(t), np.zeros_like(t)
+    share = np.clip(t / rampTime, 0.0, 1.0)
+    inside = (t > 0.0) & (t < rampTime)
+
+    return 0.5 * (1.0 - np.cos(math.pi * share)), np.where(inside, 0.5 * math.pi / rampTime * np.sin(math.pi * share), 0.0)
+
+class LinearPaddleMotion:
+
+    '''
+
+    The first-order paddle motion that generates a long-crested sea of linear components at the
+    paddle's rest position, x = 0. A component a cos(k x - omega t + phase) comes from
+
+        X(t) = (a / TF(kd)) sin(omega t - phase),
+
+    TF the paddle's transfer function H/S, so a wave of height H = 2a needs a stroke S = 2a / TF.
+    The displacement is at the still-water level; a flap turns through X / d about its hinge. A
+    cosine ramp starts the motion from rest.
+
+    Parameters:
+    -----------
+    sea : seaStates.Sea
+        The sea to make, its components travelling along +x
+    kind : str
+        'piston' or 'flap'
+    rampTime : float
+        Seconds over which the motion ramps from rest
+
+    '''
+
+    def __init__(self, sea: Sea, kind: str = 'piston', rampTime: float = 0.0) -> None:
+        if np.any(np.abs(np.angle(np.exp(1j * sea.direction))) > 1e-9):
+            raise InvalidInputError('A single paddle makes long-crested waves travelling along +x.', parameterName = 'direction',
+                                    value = float(np.max(np.abs(sea.direction))), validRange = '0')
+        if not math.isfinite(sea.depth):
+            raise InvalidInputError('A paddle needs a finite depth.', parameterName = 'depth', value = sea.depth,
+                                    validRange = 'finite')
+        self.sea, self.kind, self.rampTime = sea, kind, rampTime
+        self.amplitudes = sea.amplitude / transferFunction(sea.wavenumber * sea.depth, kind)
+
+    def displacement(self, t) -> np.ndarray:
+        '''Paddle displacement at the still-water level [m] at times t [s].'''
+        t = np.asarray(t, dtype = float)
+        ramp, _ = smoothRamp(t, self.rampTime)
+        return ramp * np.sum(self.amplitudes * np.sin(self.sea.omega * t[..., None] - self.sea.phase), axis = -1)
+
+    def velocity(self, t) -> np.ndarray:
+        '''Paddle velocity at the still-water level [m/s], the exact derivative of the displacement.'''
+        t = np.asarray(t, dtype = float)
+        ramp, rate = smoothRamp(t, self.rampTime)
+        phase = self.sea.omega * t[..., None] - self.sea.phase
+        motion = np.sum(self.amplitudes * np.sin(phase), axis = -1)
+        speed = np.sum(self.amplitudes * self.sea.omega * np.cos(phase), axis = -1)
+        return ramp * speed + rate * motion
+
+class SolitaryPaddleMotion:
+
+    '''
+
+    Goring's (1978) piston for an exact solitary wave: the paddle moves with the wave's
+    depth-averaged velocity where it stands,
+
+        dX/dt = c eta(X - c (t - t_c)) / (d + eta),
+
+    eta the exact potential flow solitary wave (`waveTheory.exactSolitarySurface`) of celerity c
+    whose crest passes the paddle's rest position at t_c. The stroke is the wave's volume over the
+    depth, and the paddle is fastest, c H / (d + H), as the crest passes it. Integrated once by an
+    adaptive Runge-Kutta method to 1e-12 and held as a dense solution.
+
+    Parameters:
+    -----------
+    height : float
+        Crest height above still water H [m]
+    depth : float
+        Still-water depth at the paddle d [m]
+    crestTime : float
+        When the crest passes the paddle's rest position [s]
+
+    '''
+
+    def __init__(self, height: float, depth: float, crestTime: float = 0.0, gravity: float = constants.gravity) -> None:
+        self.height, self.depth, self.crestTime, self.gravity = height, depth, crestTime, gravity
+        self.celerity = waveTheory.exactSolitaryWaveSpeed(height, depth, gravity)
+        wave = waveTheory.exactSolitaryWave(height / depth)
+        self._profile = CubicSpline(wave.x * depth, wave.eta * depth)
+        reach = float(wave.x[-1]) * depth
+        # The whole wave passes the paddle between these times (past its reach eta is 1e-17 of the depth); it
+        # passes the moving paddle at c - dX/dt >= c d / (d + H), so the two reaches take at most 2 reach (d + H) / (c d)
+        self.startTime = crestTime - reach / self.celerity
+        self.endTime = self.startTime + 2.2 * reach * (depth + height) / (self.celerity * depth)
+        self.reach = reach
+        solution = solve_ivp(lambda t, x: [self._speed(t, x[0])], (self.startTime, self.endTime), [0.0], method = 'DOP853',
+                             rtol = 1e-12, atol = 1e-14 * depth, dense_output = True)
+        self._solution = solution.sol
+        self.stroke = float(solution.y[0, -1])
+        self.volume = float(self._profile.integrate(-reach, reach))
+
+    def _surface(self, relative: np.ndarray) -> np.ndarray:
+        relative = np.asarray(relative, dtype = float)
+        return np.where(np.abs(relative) < self.reach, self._profile(np.clip(relative, -self.reach, self.reach)), 0.0)
+
+    def _speed(self, t, x) -> np.ndarray:
+        eta = self._surface(x - self.celerity * (t - self.crestTime))
+        return self.celerity * eta / (self.depth + eta)
+
+    def displacement(self, t) -> np.ndarray:
+        '''Paddle displacement [m] at times t [s]: 0 before the wave, the stroke after it.'''
+        t = np.asarray(t, dtype = float)
+        inside = np.clip(t, self.startTime, self.endTime)
+        return np.where(t <= self.startTime, 0.0, np.where(t >= self.endTime, self.stroke, self._solution(inside.ravel())[0].reshape(t.shape)))
+
+    def velocity(self, t) -> np.ndarray:
+        '''Paddle velocity [m/s] at times t [s].'''
+        t = np.asarray(t, dtype = float)
+        return np.where((t > self.startTime) & (t < self.endTime), self._speed(t, self.displacement(t)), 0.0)
+
+class ProgramPaddleMotion:
+
+    '''
+
+    A firing program (`seaStates.FiringProgram`) turned into one piston signal, the piston
+    `distance` offshore of the program's reference point over the program's flat depth.
+
+    Each solitary wave is Goring's paddle (`SolitaryPaddleMotion`), started so its crest reaches
+    the reference point at the program's time, travelling at its own celerity; with `returnTime`
+    the piston then returns its stroke over that many seconds along a cosine, which sends a small
+    trough of the same volume after the wave. Each packet is the linear motion of its carrier
+    (`LinearPaddleMotion` in effect), its crests leaving the paddle L / c before the program's
+    times and its envelope L / c_g before.
+
+    Parameters:
+    -----------
+    program : seaStates.FiringProgram
+        The waves and the depth
+    distance : float
+        From the piston to the reference point [m]
+    returnTime : float | None
+        Seconds over which the piston returns after each solitary wave; None to stay forward
+
+    '''
+
+    def __init__(self, program: FiringProgram, distance: float, returnTime: float | None = None) -> None:
+        self.program, self.distance, self.returnTime = program, distance, returnTime
+        depth, g = program.depth, program.gravity
+        self._solitary, self._packets = [], []
+        for wave in program.waves:
+            if wave.kind == 'solitary':
+                speed = waveTheory.exactSolitaryWaveSpeed(wave.height, depth, g)
+                self._solitary.append(SolitaryPaddleMotion(wave.height, depth, wave.time - distance / speed, g))
+            else:
+                omega = 2.0 * math.pi / wave.period
+                k = float(waveTheory.dispersionWavenumber(omega, depth, g))
+                celerity = omega / k
+                groupSpeed = 0.5 * celerity * (1.0 + 2.0 * k * depth / math.sinh(2.0 * k * depth))
+                amplitude = 0.5 * wave.height / float(waveTheory.pistonTransferFunction(k * depth))
+                self._packets.append((wave, omega, amplitude, distance / celerity, distance / groupSpeed))
+
+    def _packetEnvelope(self, wave, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        '''The program's packet envelope (`FiringProgram`) at the reference time t, and its rate.'''
+        start, end = wave.time - wave.period, wave.time + (wave.count - 1) * wave.period
+        rise = np.clip((t - start) / wave.period, 0.0, 1.0)
+        fall = np.clip((end + wave.period - t) / wave.period, 0.0, 1.0)
+        ramp = rise * fall
+        rate = (np.where((t > start) & (t < start + wave.period), fall / wave.period, 0.0)
+                - np.where((t > end) & (t < end + wave.period), rise / wave.period, 0.0))
+        return 0.5 * (1.0 - np.cos(math.pi * ramp)), 0.5 * math.pi * np.sin(math.pi * ramp) * rate
+
+    def _returnShape(self, t: np.ndarray, paddle: SolitaryPaddleMotion) -> tuple[np.ndarray, np.ndarray]:
+        if self.returnTime is None:
+            return np.zeros_like(t), np.zeros_like(t)
+        share = np.clip((t - paddle.endTime) / self.returnTime, 0.0, 1.0)
+        inside = (t > paddle.endTime) & (t < paddle.endTime + self.returnTime)
+        return (paddle.stroke * 0.5 * (1.0 - np.cos(math.pi * share)),
+                np.where(inside, paddle.stroke * 0.5 * math.pi / self.returnTime * np.sin(math.pi * share), 0.0))
+
+    def displacement(self, t) -> np.ndarray:
+        '''Piston displacement [m] at times t [s].'''
+        t = np.asarray(t, dtype = float)
+        total = np.zeros_like(t)
+        for paddle in self._solitary:
+            total += paddle.displacement(t) - self._returnShape(t, paddle)[0]
+        for wave, omega, amplitude, phaseLag, groupLag in self._packets:
+            envelope, _ = self._packetEnvelope(wave, t + groupLag)
+            total += amplitude * envelope * np.sin(omega * (t + phaseLag - wave.time))
+        return total
+
+    def velocity(self, t) -> np.ndarray:
+        '''Piston velocity [m/s] at times t [s].'''
+        t = np.asarray(t, dtype = float)
+        total = np.zeros_like(t)
+        for paddle in self._solitary:
+            total += paddle.velocity(t) - self._returnShape(t, paddle)[1]
+        for wave, omega, amplitude, phaseLag, groupLag in self._packets:
+            envelope, rate = self._packetEnvelope(wave, t + groupLag)
+            phase = omega * (t + phaseLag - wave.time)
+            total += amplitude * (rate * np.sin(phase) + envelope * omega * np.cos(phase))
+        return total
 
 #----------------------------------------------------------------------#
 # -- Solitary Wave Initial Condition -- #

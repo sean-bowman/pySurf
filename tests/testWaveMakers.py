@@ -19,6 +19,12 @@ kinematic surface condition (w = u eta_x + eta_t with eta_t = -c eta_x). The exa
 bed-fitted columns stands half a spacing above a slope in every column and is the lattice's wave
 over the flat bed.
 
+The paddle signals of roadmap item 18a: the flap's transfer function against its shallow (kd / 2)
+and deep (2 (1 - 1/kd)) limits; the linear paddle's Fourier amplitudes against each component's
+a / TF; Goring's solitary paddle, whose stroke must equal the wave's volume over the depth and
+whose fastest speed must equal c H / (d + H); a firing program's paddle, its velocity the
+derivative of its displacement and back at rest after its return strokes.
+
 Sean Bowman [10/11/2026]
 
 '''
@@ -28,11 +34,13 @@ import math
 import numpy as np
 import pytest
 
-from pysurf import constants, waveTheory
+from pysurf import constants, seaStates, waveTheory
 from pysurf.bathymetry import Bathymetry
+from pysurf.errors import InvalidInputError
 from pysurf.sphParticles import ParticleSystem
-from pysurf.waveMakers import (PistonWaveMaker, WaveMakerConfig, exactSolitaryWaveFluid, exactSurfaceElevation,
-                               solitaryWaveFluid, solitaryWaveVelocityField)
+from pysurf.waveMakers import (LinearPaddleMotion, PistonWaveMaker, ProgramPaddleMotion, SolitaryPaddleMotion,
+                               WaveMakerConfig, exactSolitaryWaveFluid, exactSurfaceElevation, solitaryWaveFluid,
+                               solitaryWaveVelocityField, transferFunction)
 
 #----------------------------------------------------------------------#
 # -- Piston -- #
@@ -305,3 +313,64 @@ def testThePackingHookMovesTheLaidPointsBeforeTheFlowIsSet():
     assert len(clearances) == 1 and np.all(clearances[0] > 0.0)
     assert velocities == pytest.approx(flow, abs = 1e-12)
     assert pressures == pytest.approx(np.maximum(pressure, 0.0), abs = 1e-12)
+
+#----------------------------------------------------------------------#
+# -- Paddle Signals -- #
+#----------------------------------------------------------------------#
+
+def testTheFlapTransferFunctionReachesItsLimits():
+
+    assert float(waveTheory.flapTransferFunction(1e-4)) == pytest.approx(0.5e-4, rel = 1e-6)
+    # In deep water the asymptote 2 (1 - 1/kd) drops terms of order exp(-kd)
+    assert float(waveTheory.flapTransferFunction(20.0)) == pytest.approx(2.0 * (1.0 - 1.0 / 20.0), rel = 1e-6)
+
+@pytest.mark.parametrize('kind', ['piston', 'flap'])
+def testALinearPaddleMovesEachComponentByItsTransferFunction(kind):
+
+    sea = seaStates.realizeSea(seaStates.Spectrum('jonswap', 0.1, 2.0), 0.7, components = 60, seed = 2)
+    paddle = LinearPaddleMotion(sea, kind)
+    step = sea.frequency[1] - sea.frequency[0]
+    samples = 8192
+    t = np.arange(samples) / (samples * step)
+    amplitudes = np.abs(np.fft.rfft(paddle.displacement(t)))[np.rint(sea.frequency / step).astype(int)] * 2.0 / samples
+    expected = sea.amplitude / transferFunction(sea.wavenumber * sea.depth, kind)
+
+    assert amplitudes == pytest.approx(expected, abs = 1e-10 * expected.max())
+
+def testALinearPaddleRampsFromRestAndItsVelocityIsItsDerivative():
+
+    sea = seaStates.bichromaticGroup((0.5, 0.55), (0.02, 0.02), 0.6)
+    paddle = LinearPaddleMotion(sea, 'piston', rampTime = 4.0)
+    t = np.linspace(0.0, 20.0, 200001)
+    x = paddle.displacement(t)
+
+    assert x[0] == 0.0 and paddle.velocity(np.array([0.0]))[0] == 0.0
+    assert paddle.velocity(t)[1:-1] == pytest.approx(np.gradient(x, t)[1:-1], abs = 1e-6)
+
+def testAPaddleRefusesAShortCrestedSea():
+
+    sea = seaStates.realizeSea(seaStates.Spectrum('jonswap', 0.1, 2.0), 0.7, components = 20, spread = 10.0, seed = 1)
+    with pytest.raises(InvalidInputError):
+        LinearPaddleMotion(sea)
+
+@pytest.mark.parametrize('heightRatio', [0.1, 0.4, 0.6])
+def testTheSolitaryPaddleStrokeIsTheWavesVolumeOverTheDepth(heightRatio):
+
+    paddle = SolitaryPaddleMotion(heightRatio * 0.5, 0.5, crestTime = 5.0)
+    t = np.linspace(paddle.startTime, paddle.endTime, 400001)
+    fastest = paddle.celerity * paddle.height / (paddle.depth + paddle.height)
+
+    assert paddle.stroke == pytest.approx(paddle.volume / paddle.depth, rel = 1e-6)
+    assert paddle.velocity(t).max() == pytest.approx(fastest, rel = 1e-6)
+    assert float(paddle.displacement(paddle.startTime - 1.0)) == 0.0
+    assert float(paddle.displacement(paddle.endTime + 1.0)) == pytest.approx(paddle.stroke, rel = 1e-12)
+
+def testAFiringProgramsPaddleReturnsToRest():
+
+    program = seaStates.FiringProgram([seaStates.ProgramWave(20.0, 0.15), seaStates.ProgramWave(45.0, 0.1, 'packet', 3.0, 3)], 0.6)
+    motion = ProgramPaddleMotion(program, distance = 10.0, returnTime = 8.0)
+    t = np.linspace(0.0, 70.0, 70001)
+    x = motion.displacement(t)
+
+    assert x[0] == pytest.approx(0.0, abs = 1e-12) and x[-1] == pytest.approx(0.0, abs = 1e-12)
+    assert motion.velocity(t)[10:-10] == pytest.approx(np.gradient(x, t)[10:-10], abs = 1e-4)
