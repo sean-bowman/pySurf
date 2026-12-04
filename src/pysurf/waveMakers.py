@@ -11,7 +11,8 @@ The ways a wave enters an SPH simulation, and leaves it.
                         added so it leaves without a free second harmonic
     paddle signals      the motion a piston or a flap hinged at the bed needs for a given sea:
                         `LinearPaddleMotion` for any long-crested `seaStates.Sea` (each component
-                        through Biesel's transfer function), `SolitaryPaddleMotion` for an exact
+                        through Biesel's transfer function), `RegularPaddleMotion` for a regular wave
+                        with Madsen's second harmonic, `SolitaryPaddleMotion` for an exact
                         solitary wave (Goring's 1978 mass-flux paddle), `ProgramPaddleMotion` for a
                         surf pool's firing program
     Paddle              a paddle signal driving a bed's offshore wall in the solver, as a piston
@@ -61,7 +62,7 @@ tests/testWaveMakers.py checks the piston stroke against the shallow and deep li
 displacement. It checks the second-order stroke against the condition it is built to meet: carried
 through the transfer function at 2 omega, it radiates a free wave equal and opposite to the one
 Madsen's eq. 26 gives a purely sinusoidal paddle, from kd = 0.49 to 2.08, across the change of sign.
-Not validated: the second harmonic of the wave an SPH tank generates has not been measured. It checks the solitary initial condition against its definition: the particles fill
+The wave the stroke leaves in an SPH tank is measured below. It checks the solitary initial condition against its definition: the particles fill
 the profile to within the lattice spacing and carry the wave's volume, and the velocity field
 satisfies continuity, the bed condition and the kinematic free-surface condition. The wave it launches is validated against the solitary celerity in
 tests/testValidationSolitary.py. The 3D exact wave over a flat height field matches the 2D one's
@@ -96,8 +97,15 @@ theory gives 0.01, and the wave's height along the zone follows theory to the wa
 `dampingReflection` is checked against the zone cut into slices of constant damping within 2e-5, and
 against the settings Perić and Abdel-Maksoud (2018) ran.
 
+Madsen's stroke is validated against the exact steady wave in an SPH tank (validation/waveMaker/
+secondHarmonic.py, 2026-12-04), at kd = 0.5 and H/d = 0.15 over 6 wavelengths: the second harmonic
+varies by 9 percent of the exact wave's between 2 and 6 wavelengths from the piston, where a sinusoidal
+piston's varies by 142 percent, and the free harmonic falls from 0.0127 to 0.0002 d. The beat length of
+the sinusoidal piston's harmonics is 41.8 d, against 46.0 d by linear dispersion and 42.7 d with the
+wave's own height in its wavenumber.
+
 Not validated: the flap's absorption, absorption and damping in 3D, the wave a paddle makes at kd above
-1, and second-order generation (roadmap item 18, checks 8 and 9).
+1, irregular second-order generation, and an SPH train that breaks (roadmap item 18, check 9).
 
 Sean Bowman [10/11/2026]
 
@@ -157,6 +165,26 @@ class WaveMakerConfig:
     rampCycles: int = 3
     useSecondOrder: bool = True
 
+def madsenStroke(height: float, kd: float, depth: float) -> float:
+
+    '''
+
+    The second-order piston stroke S2, peak to peak [m], that sends out no free second harmonic with a
+    wave of `height` [m] (Madsen 1971, eq. 32):
+
+        S2 = S H (3 / (4 sinh^2 kd) - n / 2) / (4 d n),    n = (1 + 2kd / sinh 2kd) / 2,
+
+    S = H / (H/S)_Biesel. Negative past kd = 1.157, where it moves in antiphase.
+
+    '''
+
+    stroke = height / float(waveTheory.pistonTransferFunction(kd))
+    # Past kd = 25 the hyperbolic terms are zero to double precision
+    inverseSinhSquared = 1.0 / math.sinh(kd)**2 if kd < 25.0 else 0.0
+    groupRatio = 0.5 * (1.0 + 2.0 * kd / math.sinh(2.0 * kd)) if kd < 25.0 else 0.5
+
+    return stroke * height * (0.75 * inverseSinhSquared - 0.5 * groupRatio) / (4.0 * depth * groupRatio)
+
 class PistonWaveMaker:
 
     '''
@@ -192,11 +220,7 @@ class PistonWaveMaker:
         self._stroke = config.waveHeight / float(waveTheory.pistonTransferFunction(kd))
         self._stroke2 = 0.0
         if config.useSecondOrder:
-            # Madsen (1971) eq. 32; past kd = 25 the hyperbolic terms are zero to double precision
-            inverseSinhSquared = 1.0 / math.sinh(kd)**2 if kd < 25.0 else 0.0
-            groupRatio = 0.5 * (1.0 + 2.0 * kd / math.sinh(2.0 * kd)) if kd < 25.0 else 0.5
-            self._stroke2 = (self._stroke * config.waveHeight * (0.75 * inverseSinhSquared - 0.5 * groupRatio)
-                             / (4.0 * config.waterDepth * groupRatio))
+            self._stroke2 = madsenStroke(config.waveHeight, kd, config.waterDepth)
 
         self._paddleMask: np.ndarray | None = None
         self._restX: np.ndarray | None = None
@@ -568,6 +592,77 @@ class LinearPaddleMotion:
         lag = self.sea.wavenumber * distance
 
         return np.sum(self._transfer * (pace * np.cos(lag) + place * np.sin(lag)) + self._nearField[1] * place, axis = -1)
+
+class RegularPaddleMotion(LinearPaddleMotion):
+
+    '''
+
+    A piston's motion for a regular wave of `height` with Madsen's second-order stroke
+    (`madsenStroke`), so the wave leaves without a free second harmonic:
+
+        X(t) = [(S / 2) sin(omega t) + (S2 / 2) sin(2 omega t)] ramp(t)
+
+    Without `secondOrder` it is `LinearPaddleMotion`'s, whose free second harmonic beats with the
+    wave's own down the tank.
+
+    Parameters:
+    -----------
+    height : float
+        Wave height, crest to trough [m]
+    period : float
+        [s]
+    depth : float
+        Still-water depth at the paddle [m]
+    rampTime : float
+        Seconds over which the motion ramps from rest
+    secondOrder : bool
+        Add Madsen's stroke
+    gravity : float
+        [m/s^2]
+
+    '''
+
+    def __init__(self, height: float, period: float, depth: float, rampTime: float = 0.0, secondOrder: bool = True,
+                 gravity: float = constants.gravity) -> None:
+
+        super().__init__(Sea(1.0 / period, 0.5 * height, 0.0, 0.0, depth, gravity), 'piston', rampTime)
+        omega, k = float(self.sea.omega[0]), float(self.sea.wavenumber[0])
+        kd = k * depth
+        self._omega, self._wavenumber = omega, k
+        self.secondAmplitude = 0.5 * madsenStroke(height, kd, depth) if secondOrder else 0.0
+        # The bound second harmonic of a Stokes wave of this height
+        sigma = math.tanh(kd)
+        self.boundSecond = 0.25 * k * height**2 * (3.0 - sigma**2) / (4.0 * sigma**3) if secondOrder else 0.0
+
+    def displacement(self, t) -> np.ndarray:
+        '''Piston displacement [m] at times t [s].'''
+        t = np.asarray(t, dtype = float)
+        ramp, _ = smoothRamp(t, self.rampTime)
+        return super().displacement(t) + ramp * self.secondAmplitude * np.sin(2.0 * self._omega * t)
+
+    def velocity(self, t) -> np.ndarray:
+        '''Piston velocity [m/s] at times t [s], the exact derivative of the displacement.'''
+        t = np.asarray(t, dtype = float)
+        ramp, rate = smoothRamp(t, self.rampTime)
+        phase = 2.0 * self._omega * t
+        return super().velocity(t) + self.secondAmplitude * (ramp * 2.0 * self._omega * np.cos(phase) + rate * np.sin(phase))
+
+    def faceElevation(self, t, distance: float = 0.0) -> np.ndarray:
+
+        '''
+
+        The surface [m] this motion makes `distance` [m] in front of the piston at times t [s]: the
+        first-order wave with its near field, and the bound second harmonic of a Stokes wave of this
+        height, which follows the ramp squared. The free second harmonic `secondOrder` takes out and
+        the second-order near field are left out.
+
+        '''
+
+        t = np.asarray(t, dtype = float)
+        ramp, _ = smoothRamp(t, self.rampTime)
+        second = self.boundSecond * np.cos(2.0 * (self._wavenumber * distance - self._omega * t))
+
+        return super().faceElevation(t, distance) + ramp**2 * second
 
 class SolitaryPaddleMotion:
 

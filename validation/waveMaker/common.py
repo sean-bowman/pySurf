@@ -104,13 +104,14 @@ def wavelengthAndPeriod(kd: float) -> tuple[float, float]:
     return 2.0 * math.pi / (kd / depth), 2.0 * math.pi / math.sqrt(constants.gravity * kd / depth * math.tanh(kd))
 
 def runPaddleTank(kd: float, length: float, periods: float, perDepth: int, heightRatio: float = 0.05, absorbing: bool = False,
-                  zones: tuple = (), label: str = '', **options) -> dict:
+                  zones: tuple = (), label: str = '', motion = None, **options) -> dict:
 
     '''
 
     A piston making regular waves of height `heightRatio` d into a flat tank from x = 0 to `length` [m],
-    ramped over two periods; `zones` (`waveMakers.DampingZone`) damp the water. The surface over the
-    tank is read 40 times a period, against the still water's column.
+    ramped over two periods; `zones` (`waveMakers.DampingZone`) damp the water. `motion` takes the place
+    of the linear signal. The surface over the tank is read 40 times a period, against the still water's
+    column.
 
     Returns:
     --------
@@ -124,7 +125,8 @@ def runPaddleTank(kd: float, length: float, periods: float, perDepth: int, heigh
     wavelength, period = wavelengthAndPeriod(kd)
     amplitude = 0.5 * heightRatio * depth
     boundary, particles = flatTank(length, restX, spacing)
-    motion = LinearPaddleMotion(Sea(1.0 / period, amplitude, 0.0, 0.0, depth), 'piston', rampTime = 2.0 * period)
+    if motion is None:
+        motion = LinearPaddleMotion(Sea(1.0 / period, amplitude, 0.0, 0.0, depth), 'piston', rampTime = 2.0 * period)
     paddle = Paddle(boundary, particles, motion, 'piston', restX = restX, absorbing = absorbing)
     solver = WcsphSolver(waveScheme(length, spacing, **options), boundary = boundary)
     solver.initialize(particles)

@@ -316,6 +316,7 @@ The water starts in columns half a spacing clear of the bed (`bedFitted`). On a 
 | Energy budget of the step, every term | Conservation | | Closes to under $10^{-5}$ J/m over active breaking | | Pass |
 | Wave leaving an absorbing piston over its target, closed resonant tank, $kd = 0.5$, 32 particles per depth | Linear theory | 0.983 | 0.916 over the last 4 of 18 periods, 0.981 before the water breaks up; a paddle that only follows its signal sends out 4.1 | -7% | Pass (10% of target) |
 | Wave reflected by a damping zone 1.5 wavelengths long, $kd = 0.5$ and 1.0, 32 particles per depth | Linear theory | 0.01% | 0.18%, 0.15% | | Pass (10%) |
+| Second harmonic a piston leaves with Madsen's stroke, $kd = 0.5$, $H/d = 0.15$, 2 to 6 wavelengths away, 32 particles per depth | Exact steady wave | Constant, 0.0176 $d$ | 0.0181 $d$, varying by 9%; 142% without the stroke | | Pass (20%) |
 | Standing wave of $H/d = 0.1$ at $kd = 0.5$ for 18 periods, the same scheme | Linear theory | Stands | Overturns after 10 periods; without the continuity correction it stands, 8.5% lower by 17 | | Fail |
 
 The breaking point converges with resolution: the breaking depth converges at first order, and Richardson extrapolation of the three resolutions gives $h_b/d = 0.355$, 3.0% from Grilli's. At 32 particles per depth the wave breaks too far up the slope. The overturn passes all five of the DNS criteria at 128 particles per depth, but its area does not converge monotonically (0.495, 0.308 and 0.341 $H_I^2$ at 32, 64 and 128, against 0.352), so the pass holds at 128 and is not a converged result.
@@ -527,7 +528,7 @@ python -m pysurf.WaterSim   # Run default sloshing tank
 | `sphFrames` | An SPH run's frames streamed to disk, one `.npz` file each with an index, for runs whose frames do not fit in memory |
 | `sphRefinement` | Particle splitting with the smoothing length kept, and merging back, for a finer spacing where the flow needs it |
 | `sphPacking` | Laid particles relaxed into an arrangement the SPH pressure sum holds at rest (Colagrossi et al. 2012); `sphPackingGpu` runs it on the GPU |
-| `waveMakers` | Piston wave maker; paddle signals for a piston or a flap (any long-crested sea, Goring's solitary wave, a pool's firing program); `Paddle`, which drives a bed's offshore wall as a piston or flap in the solver, from the host or on the GPU, and can take in the waves that come back to it; `DampingZone`, which takes waves out at the other end; first-order and exact solitary wave initial conditions, in 2D and across a 3D bed |
+| `waveMakers` | Piston wave maker; paddle signals for a piston or a flap (any long-crested sea, a regular wave with Madsen's second harmonic, Goring's solitary wave, a pool's firing program); `Paddle`, which drives a bed's offshore wall as a piston or flap in the solver, from the host or on the GPU, and can take in the waves that come back to it; `DampingZone`, which takes waves out at the other end; first-order and exact solitary wave initial conditions, in 2D and across a 3D bed |
 | `waveBreaking` | For particles: free-surface profile, front face lean, breaking tracker, waterline and runup, kinematic breaking detector. For surface profiles: crest, wave front and its steepest slope, breaking tracker |
 | `constants` | Gravity and water properties |
 
@@ -573,7 +574,7 @@ repo_root/
 ├── validation/overturning/          The boundary element model's runs outside the suite: the smoothing diagnostic and the steep reef face
 ├── validation/rendering/            Where the whitewater starts on the Surf Ranch run, against the breaking tracker
 ├── validation/steadyWaves/          The steady waves' Bernoulli peaks against Maklakov's at five depths
-├── validation/waveMaker/            The absorbing paddle and the damping zone in a tank, and the long-lived standing wave the first exposed
+├── validation/waveMaker/            The absorbing paddle, the damping zone and the second harmonic in a tank, and the long-lived standing wave the first exposed
 │
 └── src/
     └── pysurf/

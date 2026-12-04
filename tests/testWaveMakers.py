@@ -30,6 +30,9 @@ water a paddle pushes being what the travelling wave and the near field take up;
 face against the sea itself far from the paddle; and the closed-form re-reflection against the wave
 balance solved as a linear system.
 
+The regular wave's second-order signal (item 18e) against the piston wave maker's motion, its velocity
+against its displacement's difference, and the surface it makes against the Stokes second-order wave.
+
 The damping zone's predicted reflection (item 18d) against the same zone cut into slices of constant
 damping, whose flow joins by 2 x 2 matrices, and against the settings Perić and Abdel-Maksoud (2018)
 ran: near the least reflection at gamma = 10 rad/s for a 1.6 s wave over two wavelengths, under 1
@@ -50,8 +53,8 @@ from pysurf.bathymetry import Bathymetry
 from pysurf.errors import InvalidInputError
 from pysurf.sphParticles import ParticleSystem
 from pysurf.waveMakers import (DampingZone, LinearPaddleMotion, PistonWaveMaker, ProgramPaddleMotion, SolitaryPaddleMotion,
-                               WaveMakerConfig, absorptionReflection, dampingReflection, dampingStrength,
-                               exactSolitaryWaveFluid, exactSurfaceElevation, nearField, solitaryWaveFluid,
+                               RegularPaddleMotion, WaveMakerConfig, absorptionReflection, dampingReflection, dampingStrength,
+                               exactSolitaryWaveFluid, exactSurfaceElevation, madsenStroke, nearField, solitaryWaveFluid,
                                solitaryWaveVelocityField, transferFunction)
 
 #----------------------------------------------------------------------#
@@ -505,3 +508,41 @@ def testADampingZoneRisesWithTheSquareOfTheDistanceIntoIt():
     # For a wave: its strength over its angular frequency
     wave = DampingZone.forWave(0.0, 18.85, 4.174, 1.0)
     assert wave.rate == pytest.approx(dampingStrength(1.5) * 2.0 * math.pi / 4.174, rel = 1e-3)
+
+#----------------------------------------------------------------------#
+# -- Regular Wave to Second Order -- #
+#----------------------------------------------------------------------#
+
+def testARegularPaddleMovesAsThePistonWaveMaker():
+
+    height, period, depth = 0.1, 1.6, 0.5
+    maker = PistonWaveMaker(WaveMakerConfig(height, period, depth, rampCycles = 0))
+    motion = RegularPaddleMotion(height, period, depth)
+    t = np.linspace(0.0, 4.0, 401)
+    assert motion.displacement(t) == pytest.approx(np.array([maker.getDisplacement(s) for s in t]), abs = 1e-14)
+    assert motion.velocity(t) == pytest.approx(np.array([maker.getVelocity(s) for s in t]), abs = 1e-12)
+    kd = float(motion.sea.wavenumber[0]) * depth
+    assert 2.0 * motion.secondAmplitude == pytest.approx(madsenStroke(height, kd, depth), rel = 1e-14)
+
+def testARegularPaddleRampsAndItsVelocityIsItsDerivative():
+
+    motion = RegularPaddleMotion(0.1, 1.6, 0.5, rampTime = 3.2)
+    t = np.linspace(0.0, 8.0, 80001)
+    x = motion.displacement(t)
+    assert x[0] == 0.0 and float(motion.velocity(0.0)) == 0.0
+    assert motion.velocity(t)[1:-1] == pytest.approx(np.gradient(x, t)[1:-1], abs = 1e-5)
+
+def testTheSurfaceOfARegularPaddleIsAStokesWaveFarFromIt():
+
+    height, period, depth = 0.05, 1.6, 0.5
+    motion = RegularPaddleMotion(height, period, depth)
+    k, omega = float(motion.sea.wavenumber[0]), 2.0 * math.pi / period
+    t = np.linspace(0.0, 10.0, 201)
+    a, sigma = 0.5 * height, math.tanh(k * depth)
+    phase = k * 5.0 - omega * t
+    second = k * a * a * (3.0 - sigma**2) / (4.0 * sigma**3)
+    assert motion.faceElevation(t, 5.0) == pytest.approx(a * np.cos(phase) + second * np.cos(2.0 * phase), abs = 1e-12)
+    # Without the second-order stroke it is the linear motion
+    linear = RegularPaddleMotion(height, period, depth, secondOrder = False)
+    plain = LinearPaddleMotion(seaStates.Sea(1.0 / period, a, 0.0, 0.0, depth))
+    assert np.array_equal(linear.displacement(t), plain.displacement(t)) and np.array_equal(linear.faceElevation(t, 1.0), plain.faceElevation(t, 1.0))
