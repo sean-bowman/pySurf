@@ -14,6 +14,9 @@ The ways a wave enters an SPH simulation.
                         through Biesel's transfer function), `SolitaryPaddleMotion` for an exact
                         solitary wave (Goring's 1978 mass-flux paddle), `ProgramPaddleMotion` for a
                         surf pool's firing program
+    Paddle              a paddle signal driving a bed's offshore wall in the solver, as a piston
+                        or as a flap hinged at the bed, placed at every step from the host or on
+                        the GPU; it can take in the waves that come back to it (`absorbing`)
     solitaryWaveFluid   an initial condition: fluid particles laid under a first-order solitary
                         wave already in motion, with the velocity field that carries it
     exactSolitaryWaveFluid
@@ -36,6 +39,12 @@ Biesel, F. & Suquet, F. (1951) -- Les appareils generateurs de houle en laborato
 Goring, D.G. (1978) -- Tsunamis: the propagation of long waves onto a shelf, W.M. Keck Laboratory
     report KH-R-38, California Institute of Technology (the solitary wave paddle).
 Madsen, O.S. (1971) -- On the generation of long waves, J. Geophys. Res. 76(36), 8672-8683.
+Schäffer, H.A. & Skourup, J. (1996) -- Active absorption of multidirectional waves, Proc. 25th Int.
+    Conf. Coastal Engineering, 55-66 (the balance at an absorbing paddle).
+Schäffer, H.A. & Klopman, G. (2000) -- Review of multidirectional active wave absorption methods,
+    J. Waterway, Port, Coastal, Ocean Eng. 126(2), 88-97 (the long-wave absorption law).
+Domínguez, J.M. et al. (2022) -- DualSPHysics: from fluid dynamics to multiphysics problems, Comput.
+    Particle Mech. 9, 867-895 (the same law in a particle model).
 Dean, R.G. & Dalrymple, R.A. (1991) -- Water Wave Mechanics for Engineers and Scientists, ch. 6
     (wave makers) and ch. 11 (solitary waves).
 
@@ -60,8 +69,24 @@ The paddle signals are checked against their construction and closed forms: the 
 function against its shallow and deep limits within 1e-8 and 2e-10; the linear paddle's Fourier
 amplitudes against a / TF within 1e-14; the solitary paddle's stroke against the wave's volume over
 the depth within 1e-10 and its fastest speed against c H / (d + H) within 3e-9, at H/d 0.1 to 0.6
-(the exact solitary wave's solver stalls near H/d 0.7). Not validated: the waves these signals
-make in an SPH tank (roadmap item 18, checks 5 to 9).
+(the exact solitary wave's solver stalls near H/d 0.7).
+
+tests/testPaddle.py checks the solver's paddle against its construction: a piston's particles
+stand at their rest places moved by the signal, a flap's turn rigidly about the hinge, and their
+velocities match the central difference of their places. Over 1000 steps the device's paddle
+matches the host's bit for bit, piston and flap. A paddle at rest at the bed's start runs bit for
+bit as the plain wall, and one at rest ahead of the start moves still water no faster than the
+plain wall does. A run taken up from the paddle's state at a checkpoint continues bit for bit.
+
+The absorbing paddle is validated against linear theory in a resonant 2D tank with a vertical far
+wall, 32 particles per depth, H/d = 0.05 (validation/waveMaker/absorption.py, 2026-12-03). With the
+returning wave at full height, the wave leaving a piston stands at 0.978 of its target at kd = 0.5 by
+the run without the continuity correction, where theory gives 0.983; a paddle that only follows its
+signal sends out 4.1 times the target. With the correction the water overturns after about 11 periods
+at kd = 0.5 and disturbs the paddle; the check's reading there is 0.916, inside its 10 percent, and
+0.981 over periods 7 to 10. At kd = 1 it reads 0.931 against 0.953. Not validated: the flap's
+absorption, absorption in 3D, the wave a paddle makes at kd above 1, and second-order generation
+(roadmap item 18, checks 7 to 9).
 
 Sean Bowman [10/11/2026]
 
@@ -84,6 +109,7 @@ from pysurf import constants, waveTheory
 from pysurf.bathymetry import Bathymetry, HeightField
 from pysurf.errors import InvalidInputError
 from pysurf.seaStates import FiringProgram, Sea
+from pysurf.sphBoundaries import BedBoundary
 from pysurf.sphParticles import ParticleSystem, bedFittedPoints, fillRegion, jitterPoints, latticePoints
 
 #----------------------------------------------------------------------#
@@ -270,6 +296,72 @@ def transferFunction(kd: np.ndarray, kind: str) -> np.ndarray:
             raise InvalidInputError(f'Unknown paddle {kind!r}.', parameterName = 'kind', value = kind,
                                     validRange = "'piston' or 'flap'")
 
+def nearField(kd: np.ndarray, kind: str, distance: float = 0.0, modes: int = 200) -> np.ndarray:
+
+    '''
+
+    The surface a paddle holds up beside itself, over its displacement at the still-water level:
+    the sum of linear theory's evanescent modes, in phase with the displacement, where the
+    travelling wave is in phase with the velocity. Each mode kappa_j solves
+    omega^2 = -g kappa_j tan(kappa_j d) and contributes the transfer function continued to
+    k = -i kappa_j.
+
+    Parameters:
+    -----------
+    kd : np.ndarray
+        Wavenumber times depth of the travelling wave
+    kind : str
+        'piston' or 'flap'
+    distance : float
+        From the paddle's face, over the depth
+    modes : int
+        Evanescent modes summed; they fall off as 1 / j^3
+
+    Returns:
+    --------
+    np.ndarray : Surface elevation over displacement
+
+    '''
+
+    kd = np.asarray(kd, dtype = float)[..., None]
+    alpha = kd * np.tanh(kd)                                         # omega^2 d / g
+    number = np.arange(1, modes + 1) * math.pi
+    # q = j pi - atan(alpha / q) contracts by at most 1 / pi a pass
+    q = np.broadcast_to(number - 0.25 * math.pi, np.broadcast_shapes(kd.shape, number.shape))
+    for _ in range(40):
+        q = number - np.arctan(alpha / q)
+    size = 2.0 * q + np.sin(2.0 * q)
+    match kind:
+        case 'piston':
+            terms = 4.0 * np.sin(q)**2 / size
+        case 'flap':
+            terms = 4.0 * np.sin(q) / q * (q * np.sin(q) + np.cos(q) - 1.0) / size
+        case _:
+            raise InvalidInputError(f'Unknown paddle {kind!r}.', parameterName = 'kind', value = kind,
+                                    validRange = "'piston' or 'flap'")
+
+    return np.sum(terms * np.exp(-q * distance), axis = -1)
+
+def absorptionReflection(kd: np.ndarray, kind: str = 'piston', distance: float = 0.0) -> np.ndarray:
+
+    '''
+
+    The share of an arriving wave's amplitude that an absorbing `Paddle` sends back, by linear
+    theory: the paddle moves at -G eta, eta the surface `distance` depths in front of it and G the
+    long-wave gain, sqrt(g / d) for a piston and twice that for a flap. Schäffer and Skourup's
+    (1996) balance of the arriving wave, its full reflection from the face and the paddle's own
+    waves, with the near field, gives it in closed form.
+
+    '''
+
+    kd = np.asarray(kd, dtype = float)
+    omega = np.sqrt(kd * np.tanh(kd))                                # over sqrt(g / d)
+    gain = (2.0 if kind == 'flap' else 1.0) / omega
+    made = transferFunction(kd, kind)
+    felt = made * np.exp(-1j * kd * distance) - 1j * nearField(kd, kind, distance)
+
+    return np.abs(1.0 - 2.0 * gain * made * np.cos(kd * distance) / (1.0 + gain * felt))
+
 def smoothRamp(t: np.ndarray, rampTime: float) -> tuple[np.ndarray, np.ndarray]:
 
     '''A ramp from 0 to 1 over rampTime, (1 - cos(pi t / T)) / 2, and its rate.'''
@@ -314,7 +406,9 @@ class LinearPaddleMotion:
             raise InvalidInputError('A paddle needs a finite depth.', parameterName = 'depth', value = sea.depth,
                                     validRange = 'finite')
         self.sea, self.kind, self.rampTime = sea, kind, rampTime
-        self.amplitudes = sea.amplitude / transferFunction(sea.wavenumber * sea.depth, kind)
+        self._transfer = transferFunction(sea.wavenumber * sea.depth, kind)
+        self.amplitudes = sea.amplitude / self._transfer
+        self._nearField: tuple[float, np.ndarray] | None = None          # (distance, nearField there), kept between calls
 
     def displacement(self, t) -> np.ndarray:
         '''Paddle displacement at the still-water level [m] at times t [s].'''
@@ -330,6 +424,29 @@ class LinearPaddleMotion:
         motion = np.sum(self.amplitudes * np.sin(phase), axis = -1)
         speed = np.sum(self.amplitudes * self.sea.omega * np.cos(phase), axis = -1)
         return ramp * speed + rate * motion
+
+    def faceElevation(self, t, distance: float = 0.0) -> np.ndarray:
+
+        '''
+
+        The surface [m] this motion makes `distance` [m] in front of the paddle at times t [s], by
+        linear theory: each component's travelling wave and its near field. Under the ramp each
+        component's wave follows the paddle's velocity as it does at full amplitude.
+
+        '''
+
+        if self._nearField is None or self._nearField[0] != distance:
+            kd = self.sea.wavenumber * self.sea.depth
+            self._nearField = (distance, nearField(kd, self.kind, distance / self.sea.depth))
+        t = np.asarray(t, dtype = float)
+        ramp, rate = smoothRamp(t, self.rampTime)
+        phase = self.sea.omega * t[..., None] - self.sea.phase
+        place = ramp[..., None] * self.amplitudes * np.sin(phase)
+        # The velocity over omega, a quarter period ahead of the displacement
+        pace = ramp[..., None] * self.amplitudes * np.cos(phase) + rate[..., None] * self.amplitudes * np.sin(phase) / self.sea.omega
+        lag = self.sea.wavenumber * distance
+
+        return np.sum(self._transfer * (pace * np.cos(lag) + place * np.sin(lag)) + self._nearField[1] * place, axis = -1)
 
 class SolitaryPaddleMotion:
 
@@ -391,6 +508,11 @@ class SolitaryPaddleMotion:
         '''Paddle velocity [m/s] at times t [s].'''
         t = np.asarray(t, dtype = float)
         return np.where((t > self.startTime) & (t < self.endTime), self._speed(t, self.displacement(t)), 0.0)
+
+    def faceElevation(self, t, distance: float = 0.0) -> np.ndarray:
+        '''The wave's surface [m] `distance` [m] in front of the moving paddle at times t [s].'''
+        t = np.asarray(t, dtype = float)
+        return self._surface(self.displacement(t) + distance - self.celerity * (t - self.crestTime))
 
 class ProgramPaddleMotion:
 
@@ -473,6 +595,332 @@ class ProgramPaddleMotion:
             phase = omega * (t + phaseLag - wave.time)
             total += amplitude * (rate * np.sin(phase) + envelope * omega * np.cos(phase))
         return total
+
+    def faceElevation(self, t, distance: float = 0.0) -> np.ndarray:
+
+        '''
+
+        The surface [m] the program makes `distance` [m] in front of the piston at times t [s]: each
+        solitary wave's, each packet's by linear theory, and each return stroke's trough as a long
+        wave's, U sqrt(d / g).
+
+        '''
+
+        t = np.asarray(t, dtype = float)
+        depth, g = self.program.depth, self.program.gravity
+        total = np.zeros_like(t)
+        for paddle in self._solitary:
+            total += paddle.faceElevation(t, distance) - self._returnShape(t, paddle)[1] * math.sqrt(depth / g)
+        for wave, omega, amplitude, phaseLag, groupLag in self._packets:
+            envelope, rate = self._packetEnvelope(wave, t + groupLag)
+            phase = omega * (t + phaseLag - wave.time)
+            place = amplitude * envelope * np.sin(phase)
+            pace = amplitude * (envelope * np.cos(phase) + rate * np.sin(phase) / omega)
+            k = float(waveTheory.dispersionWavenumber(omega, depth, g))
+            made = float(waveTheory.pistonTransferFunction(k * depth))
+            total += (made * (pace * math.cos(k * distance) + place * math.sin(k * distance))
+                      + float(nearField(k * depth, 'piston', distance / depth)) * place)
+
+        return total
+
+#----------------------------------------------------------------------#
+# -- Paddle in the Particle Model -- #
+#----------------------------------------------------------------------#
+
+
+class Paddle:
+
+    '''
+
+    A wave maker's paddle in the particle model: the offshore wall of a `BedBoundary`, its
+    particles placed from a paddle signal (`LinearPaddleMotion`, `SolitaryPaddleMotion`,
+    `ProgramPaddleMotion`, or anything with displacement(t) [m] and velocity(t) [m/s]).
+
+    With `absorbing`, the paddle also takes in the waves that come back to it. Every step compares
+    the surface at its face with the surface its signal should make there and moves the paddle by
+    the difference, eta_r, at the velocity a long wave of that height has,
+
+        u_c = -sqrt(g / d) eta_r
+
+    for a piston (Schäffer and Klopman 2000; Domínguez et al. 2022, eq. 45), and twice that at the
+    still-water level for a flap, whose mean velocity is half its velocity there. The surface is
+    read from the mass of the water column in front of the face, through a cubic B-spline window
+    eight spacings wide that follows the face: the window's weights over a lattice sum to a
+    constant, so the lattice leaves no ripple in the reading, and the still water's column at the
+    start is the zero. A narrower window reads the settling of the first columns at the wall as a
+    rise of the surface. `absorptionReflection` gives the share of an arriving wave the paddle still
+    sends back: for a piston 2 percent at kd = 0.5 and 7 percent at kd = 1, read at the face itself,
+    and rising with kd.
+
+    The paddle is the offshore wall's particles above the bed. The wall's columns below the bed stay
+    behind the bed's start, so the paddle's lowest row slides over the bed's layers one spacing
+    above them, and the corner stays closed whichever way it moves; over a bed that is not flat
+    under its travel, that row leaves a gap or cuts into the bed.
+
+    A piston moves the paddle along the channel by the signal's displacement X(t). A flap turns it
+    about a hinge where its face meets the bed, through the angle that moves the face X(t) at
+    `armLength` above the hinge, theta = atan(X / armLength): Biesel's flap, with the arm the still
+    water depth over the hinge. A particle at r from the hinge moves at omega (z', -x'), with
+    omega = dtheta/dt = U armLength / (armLength^2 + X^2).
+
+    Each particle is placed from its rest place, never stepped from its last, so the paddle cannot
+    drift from its signal over a long run. A solver drives the paddle through
+    `WcsphSolver.attachPaddle`: every step places it at the step's end, before the boundary is
+    enforced, from the host or, on the GPU, by a device kernel, so the state stays on the device.
+    The paddle also sets the boundary's face (`BedBoundary.wallX`, `wallSpeed`, `wallTilt`,
+    `wallTurnRate`, `hingeZ`), which the enforcement reads.
+
+    The rest face may lie ahead of the bed's start, at `restX`. A paddle that swings behind the
+    bed's start leaves the corner under it without bed particles, so a paddle that retreats should
+    rest at least its back stroke ahead of the start.
+
+    Parameters:
+    -----------
+    boundary : BedBoundary
+        The boundary whose offshore wall is the paddle
+    particles : ParticleSystem
+        The particles the boundary's sit among; the wall's move to the rest face, then to the
+        signal's place at `time`
+    motion : object
+        The signal: displacement(t) [m] and velocity(t) [m/s], for a flap at `armLength` above the hinge
+    kind : str
+        'piston' or 'flap'
+    restX : float | None
+        The face's rest place along the channel [m]; the boundary's wall by default
+    armLength : float | None
+        A flap's height above the hinge at which the signal applies [m]; the still water depth
+        over the hinge by default
+    time : float
+        The time to place the paddle at [s]
+    absorbing : bool
+        Take in the waves that come back to the paddle. The water must stand still in front of it
+        when it is made, and the signal must give the surface it makes, faceElevation(t, distance) [m]
+    gravity : float
+        [m/s^2], for the absorption
+
+    Raises:
+    -------
+    InvalidInputError : For an unknown kind, a boundary without an offshore wall, a rest face behind
+        the bed's start, a flap's arm that is not positive, fluid behind the face at `time`, or an
+        absorbing paddle without water in front of it or whose signal has no faceElevation.
+
+    '''
+
+    columnWidth = 8                                                  # the water column's window [spacings]
+    columnBits = 32                                                  # fixed-point bits of its sum
+
+    def __init__(self, boundary: BedBoundary, particles: ParticleSystem, motion, kind: str = 'piston',
+                 restX: float | None = None, armLength: float | None = None, time: float = 0.0,
+                 absorbing: bool = False, gravity: float = constants.gravity) -> None:
+
+        if kind not in ('piston', 'flap'):
+            raise InvalidInputError(f'Unknown paddle {kind!r}.', parameterName = 'kind', value = kind,
+                                    validRange = "'piston' or 'flap'")
+        if not isinstance(boundary, BedBoundary) or boundary.wallTop is None:
+            raise InvalidInputError('A paddle drives the offshore wall of a BedBoundary; give the boundary a wallTop.',
+                                    parameterName = 'boundary', value = type(boundary).__name__,
+                                    validRange = 'a BedBoundary with a wallTop')
+        bed = boundary.bathymetry
+        restX = float(boundary.wallX) if restX is None else float(restX)
+        if restX < bed.startX:
+            raise InvalidInputError("The paddle's rest face lies behind the bed's start, which leaves its corner open.",
+                                    parameterName = 'restX', value = restX, validRange = f'>= {bed.startX}')
+        hingeZ = float(bed.elevation(restX))
+        armLength = bed.stillWaterLevel - hingeZ if armLength is None else float(armLength)
+        if kind == 'flap' and not armLength > 0.0:
+            raise InvalidInputError("A flap's arm must be positive.", parameterName = 'armLength', value = armLength,
+                                    validRange = '> 0')
+
+        # The wall's particles above the bed, among those `BedBoundary.attachPiston` takes, moved to the rest face
+        wall = ((~particles.isFluid) & (particles.positions[:, 0] < bed.startX - 0.25 * boundary.spacing)
+                & (particles.positions[:, -1] > float(bed.elevation(bed.startX))))
+        self.boundary, self.motion, self.kind = boundary, motion, kind
+        self.restX, self.armLength = restX, armLength                    # [m]
+        self.hingeX, self.hingeZ = restX, hingeZ                         # [m]
+        self.indices = np.flatnonzero(wall)
+        self.restPositions = particles.positions[self.indices].copy()
+        self.restPositions[:, 0] += restX - boundary.wallX
+        self.turning = (self.restPositions[:, -1] > hingeZ) if kind == 'flap' else np.zeros(self.indices.size, dtype = bool)
+        self.time = float(time)                                          # [s], when the particles were last placed
+        self._startAbsorption(None)
+
+        # No fluid may start behind the face
+        face = self.wallState(time)
+        fluid = particles.positions[particles.isFluid]
+        faceX = face['wallX'] + (fluid[:, -1] - hingeZ) * math.tan(face['tilt'])
+        if np.any(fluid[:, 0] < faceX):
+            raise InvalidInputError("Fluid lies behind the paddle's face.", parameterName = 'restX', value = restX,
+                                    validRange = 'the fluid ahead of the face')
+        self.place(particles, time)
+
+        if absorbing:
+            if not hasattr(motion, 'faceElevation'):
+                raise InvalidInputError('An absorbing paddle needs the surface its signal makes.', parameterName = 'motion',
+                                        value = type(motion).__name__, validRange = 'a signal with faceElevation(t, distance)')
+            stillDepth = bed.stillWaterLevel - hingeZ
+            stillColumn = self.columnMass(particles)
+            if stillColumn <= 0.0:
+                raise InvalidInputError('An absorbing paddle needs water in front of it.', parameterName = 'restX',
+                                        value = restX, validRange = f'the face within {self.columnWidth} spacings of the fluid')
+            gain = math.sqrt(gravity / stillDepth)
+            if kind == 'flap':
+                # The flap's mean velocity over the depth is its velocity at the signal's height times d / (2 arm)
+                gain *= 2.0 * armLength / stillDepth
+            self._startAbsorption({'stillDepth': stillDepth, 'stillColumn': stillColumn, 'gain': gain,
+                                   'correction': 0.0, 'correctionSpeed': 0.0})
+
+    @classmethod
+    def fromState(cls, boundary: BedBoundary, motion, state: dict) -> Paddle:
+
+        '''
+
+        A paddle from its `state`, as a checkpoint holds it, driving `boundary` by `motion`: the
+        particles are taken to stand where the state's time puts them, and the boundary's face is
+        set to match.
+
+        '''
+
+        paddle = cls.__new__(cls)
+        paddle.boundary, paddle.motion, paddle.kind = boundary, motion, state['kind']
+        paddle.restX, paddle.armLength = float(state['restX']), float(state['armLength'])
+        paddle.hingeX, paddle.hingeZ = float(state['hingeX']), float(state['hingeZ'])
+        paddle.indices = np.array(state['indices'], dtype = np.intp)
+        paddle.restPositions = np.array(state['restPositions'], dtype = float)
+        paddle.turning = np.array(state['turning'], dtype = bool)
+        paddle._startAbsorption(state['absorption'])
+        paddle.markPlaced(float(state['time']))
+
+        return paddle
+
+    @property
+    def state(self) -> dict:
+        '''What a checkpoint holds to take the paddle up again (`fromState`): the signal is a setting, not state.'''
+        return {'kind': self.kind, 'restX': self.restX, 'armLength': self.armLength, 'hingeX': self.hingeX,
+                'hingeZ': self.hingeZ, 'indices': self.indices.copy(), 'restPositions': self.restPositions.copy(),
+                'turning': self.turning.copy(), 'time': self.time, 'absorption': dict(self.absorption) if self.absorbing else None}
+
+    @property
+    def absorbing(self) -> bool:
+        '''Whether the paddle takes in the waves that come back to it.'''
+        return self.absorption is not None
+
+    def _startAbsorption(self, absorption: dict | None) -> None:
+        '''
+        The absorption's state: the still water's depth [m] and column (`columnMass`) at the face,
+        the gain [1/s], and the paddle's correction to the signal [m] and its speed [m/s]. None
+        for a paddle that only follows its signal.
+        '''
+        self.absorption = dict(absorption) if absorption is not None else None
+        self.measured = self.target = 0.0                                # [m], the surface at the face at the last step, and the signal's
+
+    @property
+    def gaugeDistance(self) -> float:
+        '''How far in front of the face the surface is read [m]: the middle of the window.'''
+        return 0.5 * self.columnWidth * self.boundary.spacing
+
+    def columnMass(self, particles: ParticleSystem) -> float:
+
+        '''
+
+        The fluid's mass in the window in front of the face [kg], weighted by the window (a cubic
+        B-spline `columnWidth` spacings wide, its edge on the face). The weights are summed in integers of
+        2^-`columnBits` of a particle, which the device (`sphGpu.PairSums.columnMass`) can do in
+        any order.
+
+        '''
+
+        fluid, boundary = particles.isFluid, self.boundary
+        x, z = particles.positions[fluid, 0], particles.positions[fluid, -1]
+        lean = math.tan(boundary.wallTilt) if boundary.wallTilt else 0.0
+        away = np.abs((x - boundary.wallX - (z - self.hingeZ) * lean) / self.knotSpacing - 2.0)
+        near = away < 2.0
+        away = away[near]
+        weights = np.where(away < 1.0, 2.0 / 3.0 - away * away + 0.5 * away**3, (2.0 - away)**3 / 6.0)
+        unit = self.massUnit
+
+        return float(np.sum(np.rint(weights * particles.masses[fluid][near] / unit * 2.0**self.columnBits).astype(np.int64))
+                     * unit / 2.0**self.columnBits)
+
+    @property
+    def knotSpacing(self) -> float:
+        '''A quarter of the water column's window [m].'''
+        return 0.25 * self.columnWidth * self.boundary.spacing
+
+    @property
+    def massUnit(self) -> float:
+        '''A mass near one particle's [kg], the unit of the column's sum.'''
+        return constants.freshwaterDensity * self.boundary.spacing**self.restPositions.shape[1]
+
+    def absorb(self, time: float, timeStep: float, columnMass: float) -> None:
+
+        '''
+
+        Set the paddle's correction for the step from `time` to `time + timeStep` [s] from the water
+        column in front of the face at `time` (`columnMass` [kg]). The solver calls it once a step.
+
+        '''
+
+        absorption = self.absorption
+        self.measured = absorption['stillDepth'] * (columnMass / absorption['stillColumn'] - 1.0)
+        self.target = float(self.motion.faceElevation(time, self.gaugeDistance))
+        absorption['correctionSpeed'] = -absorption['gain'] * (self.measured - self.target)
+        absorption['correction'] += absorption['correctionSpeed'] * timeStep
+
+    def wallState(self, time: float) -> dict:
+
+        '''
+
+        The face at `time`: where it meets the hinge's height along the channel (wallX [m]), how
+        far the particles move along the channel (shift [m]), its speed along the channel (speed
+        [m/s]), its tilt from the vertical (tilt [rad]) and its turn rate (turnRate [rad/s]).
+
+        '''
+
+        displacement = float(np.asarray(self.motion.displacement(time)))
+        speed = float(np.asarray(self.motion.velocity(time)))
+        if self.absorbing:
+            displacement += self.absorption['correction']
+            speed += self.absorption['correctionSpeed']
+        if self.kind == 'piston':
+            return {'wallX': self.restX + displacement, 'shift': displacement, 'speed': speed, 'tilt': 0.0,
+                    'turnRate': 0.0}
+        arm = self.armLength
+
+        return {'wallX': self.restX, 'shift': 0.0, 'speed': 0.0, 'tilt': math.atan2(displacement, arm),
+                'turnRate': speed * arm / (arm * arm + displacement * displacement)}
+
+    def place(self, particles: ParticleSystem, time: float) -> None:
+
+        '''Place the paddle's particles, and the boundary's face, where the signal puts them at `time`.'''
+
+        wall = self.wallState(time)
+        cosine, sine = math.cos(wall['tilt']), math.sin(wall['tilt'])
+        rest, turning = self.restPositions, self.turning
+        positions, velocities = rest.copy(), np.zeros_like(rest)
+        if turning.any():
+            # Turned about the hinge from rest, as the device kernel `sphGpu.placePaddle` does it
+            rx, rz = rest[turning, 0] - self.hingeX, rest[turning, -1] - self.hingeZ
+            dx = (cosine - 1.0) * rx + sine * rz
+            dz = (cosine - 1.0) * rz - sine * rx
+            positions[turning, 0] = rest[turning, 0] + dx
+            positions[turning, -1] = rest[turning, -1] + dz
+            velocities[turning, 0] = wall['turnRate'] * (rz + dz)
+            velocities[turning, -1] = -wall['turnRate'] * (rx + dx)
+        positions[:, 0] = positions[:, 0] + wall['shift']
+        velocities[:, 0] = velocities[:, 0] + wall['speed']
+        particles.positions[self.indices] = positions
+        particles.velocities[self.indices] = velocities
+        self._setFace(wall, time)
+
+    def markPlaced(self, time: float) -> None:
+        '''Take the particles to stand where `time` puts them, as the device placed them, and set the face to match.'''
+        self._setFace(self.wallState(time), time)
+
+    def _setFace(self, wall: dict, time: float) -> None:
+        boundary = self.boundary
+        boundary.wallX, boundary.wallSpeed = wall['wallX'], wall['speed']
+        boundary.wallTilt, boundary.wallTurnRate, boundary.hingeZ = wall['tilt'], wall['turnRate'], self.hingeZ
+        self.time = float(time)
 
 #----------------------------------------------------------------------#
 # -- Solitary Wave Initial Condition -- #

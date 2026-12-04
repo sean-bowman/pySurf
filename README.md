@@ -291,7 +291,7 @@ wave.writeAnimation('breakingWave.gif', dpi = 72)
 
 - the Wendland C2 kernel, with a smoothing length of three particle spacings;
 - density diffusion (δ-SPH, Molteni and Colagrossi 2009) acting on the density less its hydrostatic part, so still water stays at rest;
-- the kernel gradient correction of Bonet and Lok (1999) in the continuity equation;
+- the kernel gradient correction of Bonet and Lok (1999) in the continuity equation, which a steepening crest needs; long runs of waves that do not break leave it off, because a standing wave overturns with it after about ten periods;
 - wall pressure carried from the water to the boundary particles (Adami et al. 2012);
 - Monaghan's artificial viscosity at α = 0.01, limited so it damps the particles' noise and leaves the smooth strain under the crest alone;
 - fluid density held at 0.9 ρ₀ or above.
@@ -314,6 +314,8 @@ The water starts in columns half a spacing clear of the bed (`bedFitted`). On a 
 | Exact solitary wave over 29 depths of flat bed, 32 and 64 particles per depth | Closed form | | Height under 0.8% low | | Pass (2%) |
 | Still water after 20 $\sqrt{d/g}$, 60 particles per depth | At rest | rms speed $10^{-3}\sqrt{gd}$ | $7.1 \times 10^{-4}\sqrt{gd}$ | | Pass |
 | Energy budget of the step, every term | Conservation | | Closes to under $10^{-5}$ J/m over active breaking | | Pass |
+| Wave leaving an absorbing piston over its target, closed resonant tank, $kd = 0.5$, 32 particles per depth | Linear theory | 0.983 | 0.916 over the last 4 of 18 periods, 0.981 before the water breaks up; a paddle that only follows its signal sends out 4.1 | -7% | Pass (10% of target) |
+| Standing wave of $H/d = 0.1$ at $kd = 0.5$ for 18 periods, the same scheme | Linear theory | Stands | Overturns after 10 periods; without the continuity correction it stands, 8.5% lower by 17 | | Fail |
 
 The breaking point converges with resolution: the breaking depth converges at first order, and Richardson extrapolation of the three resolutions gives $h_b/d = 0.355$, 3.0% from Grilli's. At 32 particles per depth the wave breaks too far up the slope. The overturn passes all five of the DNS criteria at 128 particles per depth, but its area does not converge monotonically (0.495, 0.308 and 0.341 $H_I^2$ at 32, 64 and 128, against 0.352), so the pass holds at 128 and is not a converged result.
 
@@ -524,7 +526,7 @@ python -m pysurf.WaterSim   # Run default sloshing tank
 | `sphFrames` | An SPH run's frames streamed to disk, one `.npz` file each with an index, for runs whose frames do not fit in memory |
 | `sphRefinement` | Particle splitting with the smoothing length kept, and merging back, for a finer spacing where the flow needs it |
 | `sphPacking` | Laid particles relaxed into an arrangement the SPH pressure sum holds at rest (Colagrossi et al. 2012); `sphPackingGpu` runs it on the GPU |
-| `waveMakers` | Piston wave maker; first-order and exact solitary wave initial conditions, in 2D and across a 3D bed |
+| `waveMakers` | Piston wave maker; paddle signals for a piston or a flap (any long-crested sea, Goring's solitary wave, a pool's firing program); `Paddle`, which drives a bed's offshore wall as a piston or flap in the solver, from the host or on the GPU, and can take in the waves that come back to it; first-order and exact solitary wave initial conditions, in 2D and across a 3D bed |
 | `waveBreaking` | For particles: free-surface profile, front face lean, breaking tracker, waterline and runup, kinematic breaking detector. For surface profiles: crest, wave front and its steepest slope, breaking tracker |
 | `constants` | Gravity and water properties |
 
@@ -570,6 +572,7 @@ repo_root/
 ├── validation/overturning/          The boundary element model's runs outside the suite: the smoothing diagnostic and the steep reef face
 ├── validation/rendering/            Where the whitewater starts on the Surf Ranch run, against the breaking tracker
 ├── validation/steadyWaves/          The steady waves' Bernoulli peaks against Maklakov's at five depths
+├── validation/waveMaker/            The absorbing paddle in a closed tank, and the long-lived standing wave it exposed
 │
 └── src/
     └── pysurf/
@@ -614,7 +617,7 @@ repo_root/
         ├── sphPackingGpu.py         The packing steps on a GPU
         ├── sgnSolver.py             Serre-Green-Naghdi equations and the breaking switch
         ├── sgnHandoff.py            SGN state to the boundary element model
-        ├── waveMakers.py            Piston wave maker, solitary initial condition
+        ├── waveMakers.py            Piston wave maker, paddle signals and paddle, solitary initial condition
         ├── waveBreaking.py          Free surface, breaking point, runup
         │
         └── WaterSim/                Ready-to-run SPH scenarios → see WaterSim/README.md

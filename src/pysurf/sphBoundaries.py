@@ -15,7 +15,8 @@ full at the wall.
     ContainerBoundary   an axis-aligned box with an open top: a sloshing tank
     BedBoundary         a bed of any profile from `pysurf.bathymetry`, with optional vertical walls
                         at either end: a beach, or a channel; the offshore wall can be driven as a
-                        piston; in 3D extruded across a channel, walled or periodic
+                        piston, or as a wave maker's paddle (`waveMakers.Paddle`), a piston or a
+                        flap hinged at the bed; in 3D extruded across a channel, walled or periodic
     ShearedBedBoundary  a 3D bed whose depth contours run obliquely across the channel, each row of
                         particles with an offshore wall driven as a piston of its own
     HeightFieldBoundary a 3D bed of any shape (`pysurf.bathymetry.HeightField`) in a rectangular
@@ -40,7 +41,8 @@ Monaghan & Kos (1999) -- Solitary waves on a Cretan beach, J. Waterway, Port, Co
 Geometry and bookkeeping only; the physics of the wall is the solver's. tests/testSphBoundaries.py
 checks that boundary layers sit at the intended offsets from the wall, keep the lattice spacing
 along it, and that enforcement returns a penetrating particle to the water with no velocity into
-the wall; for the height-field bed, that each layer lies its offset below the bed along the
+the wall; tests/testPaddle.py, that a tilted offshore face (a flap) returns one to a quarter spacing
+in front of it, moving no slower than the face; for the height-field bed, that each layer lies its offset below the bed along the
 normal and that the walls close the tank's corners. The wall's effect on a flow is validated through the sloshing tank in
 tests/testValidationSloshing.py.
 
@@ -50,6 +52,8 @@ Sean Bowman [10/11/2026]
 
 # Standard library imports
 from __future__ import annotations
+
+import math
 
 # Third-party imports
 import numpy as np
@@ -161,7 +165,14 @@ class BedBoundary:
 
     The offshore wall can be driven as a piston: `attachPiston` takes its particles, and
     `movePiston` moves them and gives them the piston's velocity. Over a flat or rising bed the
-    wall's columns, which reach below the bed, keep the corner closed as it advances.
+    wall's columns, which reach below the bed, keep the corner closed as it advances. A wave
+    maker's paddle (`waveMakers.Paddle`) drives the same particles and may tilt the wall's face
+    about a hinge at the bed, as a flap.
+
+    The wall's face, as `enforce` and the GPU's enforcement read it: it passes through
+    (`wallX`, `hingeZ`) at `wallTilt` from the vertical, its top toward the water for a positive
+    tilt; it translates along the channel at `wallSpeed` and turns about the hinge at
+    `wallTurnRate`, positive toward the water.
 
     Parameters:
     -----------
@@ -196,6 +207,10 @@ class BedBoundary:
         self.endWallTop = endWallTop                # [m]
         self.periodic = periodic and width is not None
         self.wallX = bathymetry.startX              # [m], the offshore wall, which a piston moves
+        self.wallSpeed = 0.0                        # [m/s], the face's speed along the channel
+        self.wallTilt = 0.0                         # [rad], the face from the vertical, top toward the water
+        self.wallTurnRate = 0.0                     # [rad/s], the face's turn about the hinge
+        self.hingeZ = float(bathymetry.elevation(bathymetry.startX))       # [m], the hinge's height
         self._pistonMask: np.ndarray | None = None
 
     def _profilePositions(self) -> np.ndarray:
@@ -291,14 +306,46 @@ class BedBoundary:
         particles.velocities[self._pistonMask] = 0.0
         particles.velocities[self._pistonMask, 0] = velocity
         self.wallX = x
+        self.wallSpeed = float(velocity)
+
+    def _enforceOffshoreWall(self, positions: np.ndarray, velocities: np.ndarray, fluid: np.ndarray,
+                             clearance: float) -> None:
+
+        '''
+
+        Return fluid behind the offshore wall's face to a quarter spacing in front of it, along the
+        channel, and remove its velocity into the face relative to the face's own: for a vertical
+        face the speed along the channel, for a tilted one the normal speed of the face at the
+        particle's height, U cos(tilt) + omega l, with l the distance along the face from the hinge.
+
+        '''
+
+        if self.wallTilt == 0.0:
+            behind = fluid[positions[fluid, 0] < self.wallX + clearance]
+            positions[behind, 0] = self.wallX + clearance
+            velocities[behind, 0] = np.maximum(velocities[behind, 0], self.wallSpeed)
+            return
+
+        cosine, sine = math.cos(self.wallTilt), math.sin(self.wallTilt)
+        faceX = self.wallX + (positions[fluid, -1] - self.hingeZ) * sine / cosine
+        reach = clearance / cosine
+        crossed = positions[fluid, 0] < faceX + reach
+        behind = fluid[crossed]
+        positions[behind, 0] = faceX[crossed] + reach
+        along = (positions[behind, -1] - self.hingeZ) / cosine
+        normalSpeed = self.wallSpeed * cosine + self.wallTurnRate * along
+        inward = velocities[behind, 0] * cosine - velocities[behind, -1] * sine
+        deficit = np.maximum(normalSpeed - inward, 0.0)
+        velocities[behind, 0] += deficit * cosine
+        velocities[behind, -1] -= deficit * sine
 
     def enforce(self, particles: ParticleSystem) -> None:
 
         '''
 
         Return fluid that has crossed the bed or a wall to the water side, a quarter spacing
-        clear of the surface, and remove its velocity into the solid; past a piston, the velocity
-        relative to it.
+        clear of the surface, and remove its velocity into the solid; past a moving offshore
+        wall, the velocity relative to it.
 
         '''
 
@@ -330,14 +377,10 @@ class BedBoundary:
                     velocities[outside, 1] = np.minimum(velocities[outside, 1], 0.0)
                 positions[outside, 1] = bound
 
-        # Offshore wall, which may be a moving piston, and the shoreward end of the profile
+        # Offshore wall, which may be a moving piston or paddle, and the shoreward end of the profile
         endX = self.bathymetry.endX
         if self.wallTop is not None:
-            pistonSpeed = float(particles.velocities[self._pistonMask, 0][0]) if (
-                self._pistonMask is not None and self._pistonMask.any()) else 0.0
-            behind = fluid[positions[fluid, 0] < self.wallX + clearance]
-            positions[behind, 0] = self.wallX + clearance
-            velocities[behind, 0] = np.maximum(velocities[behind, 0], pistonSpeed)
+            self._enforceOffshoreWall(positions, velocities, fluid, clearance)
         limit = endX - clearance if self.endWallTop is not None else endX
         beyond = fluid[positions[fluid, 0] > limit]
         positions[beyond, 0] = limit

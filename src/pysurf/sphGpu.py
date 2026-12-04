@@ -23,7 +23,10 @@ The solver uses the device in one of two ways:
                 then `residentIntegrate` with the time step the host computes from the two maxima
                 they return), and the state comes back once (`pull`). The boundary must be one the
                 device can enforce (`canEnforce`): a container; a bed, whose piston then holds its
-                position and speed until the state comes back; or a height-field bed in its tank.
+                position and speed until the state comes back, and whose paddle
+                (`waveMakers.Paddle`) a device kernel places at each step's end (`placePaddle`),
+                an absorbing one reading the water in front of it first (`columnMass`);
+                or a height-field bed in its tank.
 
 The state is float64 on the device as on the host: positions, velocities and densities are
 integrated in float64, and the pair sums run in float32. A float32 coordinate 30 m from the
@@ -66,7 +69,9 @@ limited artificial viscosity and the delta-LES-SPH closure's coefficients, visco
 among them, with device steps against host steps and the array solver with the closure on, and
 tests/testSphRefinement.py
 the sums the deltaSph scheme uses on clouds of mixed smoothing lengths; the bed enforcement against
-`BedBoundary.enforce` to 1e-12 in 2D and 3D, and the height-field enforcement against
+`BedBoundary.enforce` to 1e-12 in 2D and 3D (tests/testPaddle.py: with a flap's tilted face too,
+the paddle's placement bit for bit with the host's over 1000 steps, and the water column in front of it
+within 1e-7), and the height-field enforcement against
 `HeightFieldBoundary.enforce` to 1e-12; a solver run on this backend against the compiled
 backend; the device-resident steps against the host steps in a tank and over a bed; and a still
 tank at rest. tests/testValidationGpuBackend.py repeats the CPU backends' validation cases on it.
@@ -1346,15 +1351,18 @@ def bedSegment(x: wp.float64, bedX: wp.array(dtype = wp.float64)) -> int:
 def enforceBed(positions: wp.array(dtype = wp.vec3d), velocities: wp.array(dtype = wp.vec3d),
                fluid: wp.array(dtype = wp.uint8), bedX: wp.array(dtype = wp.float64),
                bedZ: wp.array(dtype = wp.float64), vertical: int, clearance: wp.float64, sideWalls: int,
-               width: wp.float64, offshoreWall: int, wallX: wp.float64, pistonSpeed: wp.float64,
+               width: wp.float64, offshoreWall: int, wallX: wp.float64, wallSpeed: wp.float64,
+               wallCos: wp.float64, wallSin: wp.float64, hingeZ: wp.float64, turnRate: wp.float64,
                endLimit: wp.float64, budget: int, masses: wp.array(dtype = float), gravity: wp.vec3d,
                energies: wp.array2d(dtype = wp.float64)):
 
     '''
 
     `BedBoundary.enforce`: fluid below the bed returns to a quarter spacing above it with no
-    velocity into it; fluid past a side wall, the offshore wall or the shoreward end returns to it.
-    With `budget` the change of energy goes to `energies` column 11.
+    velocity into it; fluid past a side wall, the offshore wall's face or the shoreward end
+    returns to it. The face passes through (wallX, hingeZ), tilted from the vertical by the angle
+    whose cosine and sine are given, moving at `wallSpeed` and turning at `turnRate`. With
+    `budget` the change of energy goes to `energies` column 11.
 
     '''
 
@@ -1394,11 +1402,24 @@ def enforceBed(positions: wp.array(dtype = wp.vec3d), velocities: wp.array(dtype
             x[1] = width - clearance
             v[1] = wp.min(v[1], zero)
 
-    # Offshore wall, at the piston's position and speed, and the shoreward end
+    # Offshore wall, at the piston's or paddle's position and speed, and the shoreward end
     if offshoreWall != 0:
-        if x[0] < wallX + clearance:
-            x[0] = wallX + clearance
-            v[0] = wp.max(v[0], pistonSpeed)
+        if wallSin == zero:
+            if x[0] < wallX + clearance:
+                x[0] = wallX + clearance
+                v[0] = wp.max(v[0], wallSpeed)
+        else:
+            # A tilted face: the normal speed at the particle's height is U cos + omega l
+            faceX = wallX + (x[vertical] - hingeZ) * wallSin / wallCos
+            reach = clearance / wallCos
+            if x[0] < faceX + reach:
+                x[0] = faceX + reach
+                along = (x[vertical] - hingeZ) / wallCos
+                normalSpeed = wallSpeed * wallCos + turnRate * along
+                inward = v[0] * wallCos - v[vertical] * wallSin
+                deficit = wp.max(normalSpeed - inward, zero)
+                v[0] = v[0] + deficit * wallCos
+                v[vertical] = v[vertical] - deficit * wallSin
     if x[0] > endLimit:
         x[0] = endLimit
         v[0] = wp.min(v[0], zero)
@@ -1407,6 +1428,62 @@ def enforceBed(positions: wp.array(dtype = wp.vec3d), velocities: wp.array(dtype
     velocities[i] = v
     if budget != 0:
         energies[i, 11] = energies[i, 11] + clampEnergy(wp.float64(masses[i]), startPosition, startVelocity, x, v, gravity)
+
+@wp.kernel
+def placePaddle(positions: wp.array(dtype = wp.vec3d), velocities: wp.array(dtype = wp.vec3d),
+                indices: wp.array(dtype = wp.int32), rest: wp.array(dtype = wp.vec3d),
+                turning: wp.array(dtype = wp.uint8), vertical: int, hingeX: wp.float64, hingeZ: wp.float64,
+                shift: wp.float64, speed: wp.float64, cosine: wp.float64, sine: wp.float64,
+                turnRate: wp.float64):
+
+    '''
+
+    `waveMakers.Paddle.place`: each paddle particle at its rest place, turned about the hinge by
+    the angle whose cosine and sine are given if it turns, then moved `shift` along the channel;
+    its velocity the turn's, omega (z', -x') about the hinge, plus `speed` along the channel.
+
+    '''
+
+    k = wp.tid()
+    i = indices[k]
+    x = rest[k]
+    v = wp.vec3d(wp.float64(0.0), wp.float64(0.0), wp.float64(0.0))
+    if turning[k] != wp.uint8(0):
+        rx = x[0] - hingeX
+        rz = x[vertical] - hingeZ
+        dx = (cosine - wp.float64(1.0)) * rx + sine * rz
+        dz = (cosine - wp.float64(1.0)) * rz - sine * rx
+        x[0] = x[0] + dx
+        x[vertical] = x[vertical] + dz
+        v[0] = turnRate * (rz + dz)
+        v[vertical] = -turnRate * (rx + dx)
+    x[0] = x[0] + shift
+    v[0] = v[0] + speed
+    positions[i] = x
+    velocities[i] = v
+
+@wp.kernel
+def sumColumn(positions: wp.array(dtype = wp.vec3d), masses: wp.array(dtype = float), fluid: wp.array(dtype = wp.uint8),
+              vertical: int, wallX: wp.float64, hingeZ: wp.float64, lean: wp.float64, knotSpacing: wp.float64,
+              scale: wp.float64, total: wp.array(dtype = wp.int64)):
+
+    '''
+    `waveMakers.Paddle.columnMass`: the fluid's mass in front of the paddle's face through the
+    cubic B-spline window, summed in integers so the order of the sum does not change it.
+    '''
+
+    i = wp.tid()
+    if fluid[i] == wp.uint8(0):
+        return
+    x = positions[i]
+    two = wp.float64(2.0)
+    away = wp.abs((x[0] - wallX - (x[vertical] - hingeZ) * lean) / knotSpacing - two)
+    if away >= two:
+        return
+    weight = (two - away) * (two - away) * (two - away) / wp.float64(6.0)
+    if away < wp.float64(1.0):
+        weight = two / wp.float64(3.0) - away * away + wp.float64(0.5) * away * away * away
+    wp.atomic_add(total, 0, wp.int64(wp.rint(weight * wp.float64(masses[i]) * scale)))
 
 @wp.func
 def convolutionWeights(u: wp.float64) -> wp.vec4d:
@@ -1664,10 +1741,13 @@ class PairSums:
         self._noBudget = {name: wp.zeros(shape, dtype = dtype, device = self.device)
                           for name, (shape, dtype) in budgetLayout(1).items()}
         self._enforcement: tuple | None = None
+        self._wallSlot = 0                                               # where the offshore wall's inputs start
+        self._paddle: dict | None = None
         self._capacity = 0
         self._device: dict[str, wp.array] = {}
         self._staging: dict[str, wp.array] = {}
         self._maxima = wp.zeros(2, dtype = wp.float64, device = self.device)
+        self._column = wp.zeros(1, dtype = wp.int64, device = self.device)
 
     # -- Private Helper Methods -- #
     def _reserve(self, count: int) -> None:
@@ -2283,14 +2363,15 @@ class PairSums:
         '''
 
         The boundary the device steps enforce, as it stands: a piston holds its position and speed
-        until the state comes back to the host.
+        until the state comes back to the host; a paddle set by `setPaddle` moves the offshore
+        wall's face with each `movePaddle`.
 
         Parameters:
         -----------
         boundary : ContainerBoundary | BedBoundary | HeightFieldBoundary | None
             The solver's boundary
         particles : ParticleSystem
-            The particle state, for the piston's speed
+            The particle state
 
         '''
 
@@ -2310,15 +2391,16 @@ class PairSums:
                                                     1 if boundary.openTop else 0] + budget)
         elif isinstance(boundary, BedBoundary):
             bed, clearance = boundary.bathymetry, 0.25 * boundary.spacing
-            mask = boundary._pistonMask
-            pistonSpeed = float(particles.velocities[mask, 0][0]) if mask is not None and mask.any() else 0.0
             sideWalls = boundary.width is not None and not boundary.periodic
             endLimit = bed.endX - clearance if boundary.endWallTop is not None else bed.endX
-            self._enforcement = (enforceBed, [
-                d['positions'], d['velocities64'], d['fluid'], wp.array(bed.x, dtype = wp.float64, device = self.device),
-                wp.array(bed.z, dtype = wp.float64, device = self.device), self.dimensions - 1, clearance,
-                1 if sideWalls else 0, float(boundary.width or 0.0), 1 if boundary.wallTop is not None else 0,
-                float(boundary.wallX), pistonSpeed, float(endLimit)] + budget)
+            inputs = [d['positions'], d['velocities64'], d['fluid'], wp.array(bed.x, dtype = wp.float64, device = self.device),
+                      wp.array(bed.z, dtype = wp.float64, device = self.device), self.dimensions - 1, clearance,
+                      1 if sideWalls else 0, float(boundary.width or 0.0), 1 if boundary.wallTop is not None else 0]
+            self._wallSlot = len(inputs)
+            inputs += [float(boundary.wallX), float(boundary.wallSpeed), math.cos(boundary.wallTilt),
+                       math.sin(boundary.wallTilt), float(boundary.hingeZ), float(boundary.wallTurnRate),
+                       float(endLimit)] + budget
+            self._enforcement = (enforceBed, inputs)
         elif isinstance(boundary, HeightFieldBoundary):
             field, clearance = boundary.field, 0.25 * boundary.spacing
             startX, endX, startY, endY = field.bounds
@@ -2329,6 +2411,88 @@ class PairSums:
                 endX - clearance if boundary.endWall else endX] + budget)
         else:
             raise ValueError(f'The device cannot enforce a {type(boundary).__name__}; step from the host.')
+
+    def setPaddle(self, indices: np.ndarray, restPositions: np.ndarray, turning: np.ndarray,
+                  hinge: tuple[float, float]) -> None:
+
+        '''
+
+        The paddle `movePaddle` places (`waveMakers.Paddle`): its particles, their rest places and
+        which of them turn about the hinge.
+
+        Parameters:
+        -----------
+        indices : np.ndarray
+            The paddle's particles, shape (M,)
+        restPositions : np.ndarray
+            Their rest places, shape (M, dim) [m]
+        turning : np.ndarray
+            Which of them turn about the hinge, shape (M,)
+        hinge : tuple[float, float]
+            The hinge's place along the channel and its height [m]
+
+        '''
+
+        self._paddle = {'indices': wp.array(np.asarray(indices, dtype = np.int32), dtype = wp.int32, device = self.device),
+                        'rest': wp.array(padded(restPositions), dtype = wp.vec3d, device = self.device),
+                        'turning': wp.array(np.asarray(turning, dtype = np.uint8), dtype = wp.uint8, device = self.device),
+                        'hinge': (float(hinge[0]), float(hinge[1])), 'count': int(len(indices))}
+
+    def movePaddle(self, wall: dict) -> None:
+
+        '''
+
+        Place the paddle `setPaddle` gave, and move the offshore wall's face that the enforcement
+        `setBoundary` set reads.
+
+        Parameters:
+        -----------
+        wall : dict
+            The face's state as `waveMakers.Paddle.wallState` gives it: wallX, shift, speed, tilt,
+            turnRate
+
+        '''
+
+        paddle, d = self._paddle, self._device
+        cosine, sine = math.cos(wall['tilt']), math.sin(wall['tilt'])
+        if paddle['count']:
+            wp.launch(placePaddle, dim = paddle['count'], inputs = [
+                d['positions'], d['velocities64'], paddle['indices'], paddle['rest'], paddle['turning'],
+                self.dimensions - 1, paddle['hinge'][0], paddle['hinge'][1], float(wall['shift']), float(wall['speed']),
+                cosine, sine, float(wall['turnRate'])], device = self.device)
+        if self._enforcement is not None and self._enforcement[0] is enforceBed:
+            slot = self._wallSlot
+            self._enforcement[1][slot:slot + 6] = [float(wall['wallX']), float(wall['speed']), cosine, sine,
+                                                   paddle['hinge'][1], float(wall['turnRate'])]
+
+    def columnMass(self, wall: dict, knotSpacing: float, unit: float, bits: int) -> float:
+
+        '''
+
+        The water column in front of the paddle's face, as `waveMakers.Paddle.columnMass` reads it.
+
+        Parameters:
+        -----------
+        wall : dict
+            The face's state as `waveMakers.Paddle.wallState` gives it, where the paddle stands
+        knotSpacing : float
+            A quarter of the window's width [m]
+        unit, bits : float, int
+            The sum is taken in units of `unit` / 2^`bits` [kg]
+
+        Returns:
+        --------
+        float : [kg]
+
+        '''
+
+        d = self._device
+        lean = math.tan(wall['tilt']) if wall['tilt'] else 0.0
+        self._column.zero_()
+        self._launch(sumColumn, [d['positions'], d['masses'], d['fluid'], self.dimensions - 1, float(wall['wallX']),
+                                 self._paddle['hinge'][1], lean, knotSpacing, 2.0**bits / unit, self._column])
+
+        return int(self._column.numpy()[0]) * unit / 2.0**bits
 
     def setPhysics(self, referenceDensity: float, soundSpeed: float, alpha: float, boundaryViscosityFactor: float,
                    gravity: np.ndarray, xsphEpsilon: float, densityFloor: float) -> None:
@@ -2434,13 +2598,14 @@ class PairSums:
 
         return float(maxima[0]), float(maxima[1])
 
-    def residentIntegrate(self, timeStep: float) -> None:
+    def residentIntegrate(self, timeStep: float, paddleWall: dict | None = None) -> None:
 
         '''
 
         The second half of a device step: kick the fluid velocity, advance every density with the
-        kicked velocity, drift the fluid with the XSPH transport velocity, and enforce the boundary
-        set by `setBoundary`.
+        kicked velocity, drift the fluid with the XSPH transport velocity, place the paddle at the
+        step's end (`movePaddle`, given `paddleWall`), and enforce the boundary set by
+        `setBoundary`.
 
         '''
 
@@ -2474,6 +2639,8 @@ class PairSums:
                              d['velocityChanges'] if shifting else d['vector'], 1 if shifting else 0,
                              d['densities64'], d['fluid'], timeStep, self.period, tracked, d['masses'],
                              wp.vec3d(*g)] + self._energyInputs + [budget['energies']])
+        if paddleWall is not None:
+            self.movePaddle(paddleWall)
         self.enforceBoundary()
 
     def enforceBoundary(self) -> None:

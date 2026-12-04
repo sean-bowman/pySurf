@@ -27,6 +27,9 @@ Five sources from graphics SPH, set against pySurf's SPH scheme, with the DOIs o
     - [Unified Semi-Analytical Wall Boundary Conditions in SPH: Analytical Extension to 3-D](#unified-semi-analytical-wall-boundary-conditions-in-sph-analytical-extension-to-3-d)
     - [Volume Maps: An Implicit Boundary Representation for SPH](#volume-maps-an-implicit-boundary-representation-for-sph)
     - [Accurate Fast Computation of Steady Two-Dimensional Surface Gravity Waves in Arbitrary Depth](#accurate-fast-computation-of-steady-two-dimensional-surface-gravity-waves-in-arbitrary-depth)
+    - [Active Absorption of Multidirectional Waves](#active-absorption-of-multidirectional-waves)
+    - [Enhancing Active Wave Absorption in RANS Models](#enhancing-active-wave-absorption-in-rans-models)
+    - [DualSPHysics: From Fluid Dynamics to Multiphysics Problems](#dualsphysics-from-fluid-dynamics-to-multiphysics-problems)
   - [References these sources lead to](#references-these-sources-lead-to)
   - [DOIs of references pySurf cites](#dois-of-references-pysurf-cites)
   - [Copies to procure](#copies-to-procure)
@@ -251,6 +254,36 @@ Five sources from graphics SPH, set against pySurf's SPH scheme, with the DOIs o
   - Table 3 gives, from Maklakov's computations guaranteed to six decimals, the steepness of the highest wave and of the Bernoulli constant's first maximum at thirteen depths; their steep cnoidal wave L/d = 71, H/d = 0.802 read as a solitary wave gives H/d_inf = 0.8236847804878956 (section 6.5).
   - Appendix B gives the integral quantities, appendix D the velocity and pressure anywhere in the water by a periodic Cauchy integral of the surface velocity.
 
+### Active Absorption of Multidirectional Waves
+
+- **URL:** [https://icce-ojs-tamu.tdl.org/icce/article/view/5209](https://icce-ojs-tamu.tdl.org/icce/article/view/5209) (Schäffer & Skourup, Proc. 25th Int. Conf. Coastal Engineering, 55-66, 1996; docs/papers/schaffer1996.pdf)
+- **Accessed:** 2026-12-03
+- **Relevance:** The linear theory of a paddle that makes and absorbs waves at once, behind roadmap item 18c and `waveMakers.absorptionReflection`.
+- **Key findings:**
+  - The surface at the face is the paddle's own travelling wave, its evanescent modes, the arriving wave and that wave's full reflection (their 8 to 10); the paddle position that absorbs follows from the desired and the measured surface (11).
+  - The travelling wave's transfer function is real and the evanescent modes' are imaginary, so the near field stands in phase with the displacement.
+  - A recursive filter fitted to the transfer function absorbs over a wide band; the long-wave law is its shallow limit.
+
+### Enhancing Active Wave Absorption in RANS Models
+
+- **URL:** [https://arxiv.org/abs/1810.03492](https://arxiv.org/abs/1810.03492) (Higuera, 2018; docs/papers/higuera2018.pdf)
+- **Accessed:** 2026-12-03
+- **Relevance:** States Schäffer and Klopman's (2000) long-wave law, which item 18c uses, and measures how it degrades in deeper water.
+- **Key findings:**
+  - The law is U = -sqrt(g / h) times the measured surface less the target's, uniform over the depth (his eq. 1).
+  - At a fixed boundary in OpenFOAM, H = 0.05 m over 0.4 m of water, it reflects 3.2, 3.3, 2.1 and 1.8 percent at T = 2, 3, 4 and 5 s and 21 percent at T = 1 s (table 2b); higher waves reflect more.
+  - With the wave's own celerity and velocity profile in the law, the reflection at T = 1 s falls to 12 percent (table 2c); it needs the wave period.
+
+### DualSPHysics: From Fluid Dynamics to Multiphysics Problems
+
+- **URL:** [https://doi.org/10.1007/s40571-021-00404-2](https://doi.org/10.1007/s40571-021-00404-2) (Domínguez et al., Comp. Part. Mech. 9, 867-895, 2022; docs/papers/dominguez2022.pdf)
+- **Accessed:** 2026-12-03
+- **Relevance:** The same law in a particle model: how its surface is read and its paddle moved (section 3.1.4, and the source file JWaveAwasZsurf.cpp of the public repository).
+- **Key findings:**
+  - The paddle's velocity is the signal's plus sqrt(g / d) times the target surface less the measured one (eq. 45), integrated by the trapezoidal rule (46).
+  - The surface is read five spacings in front of the paddle, where the interpolated mass up a column falls under 0.4 of a particle's in 2D and 0.5 in 3D; absorption starts after the ramp, and the paddle's acceleration is held to twice the signal's largest.
+  - A correction for the paddle's drift is optional and off by default.
+
 ## References these sources lead to
 
 None of these is cited in pySurf yet. "Addresses" names the pySurf limit or option each bears on.
@@ -390,6 +423,9 @@ No legal open copy of these was found when checked (2026-11-21 and 2026-11-22).
 - [X] `10.1103/PhysRevE.93.053113`: Marrone et al. (2016), single-phase against two-phase energy; item 9
 - [X] `10.1038/351469a0`: Lamarre & Melville (1991), air entrainment and dissipation; item 9
 - [X] `10.1016/j.apor.2014.12.003`: Ren et al. (2015), floating box in waves; item 11
+- [ ] `10.1061/(ASCE)0733-950X(2000)126:2(88)`: Schäffer & Klopman (2000), active absorption review; item 18
+- [ ] `10.1016/j.coastaleng.2017.06.004`: Altomare et al. (2017), wave generation and absorption in DualSPHysics; item 18
+- [ ] `10.1017/S0022112060000724`: Tadjbakhsh & Keller (1960), standing waves of finite amplitude; item 18
 
 **Other leads:**
 

@@ -25,6 +25,11 @@ a / TF; Goring's solitary paddle, whose stroke must equal the wave's volume over
 whose fastest speed must equal c H / (d + H); a firing program's paddle, its velocity the
 derivative of its displacement and back at rest after its return strokes.
 
+What an absorbing paddle needs of linear theory (item 18c): the near field is checked by volume, the
+water a paddle pushes being what the travelling wave and the near field take up; the surface at the
+face against the sea itself far from the paddle; and the closed-form re-reflection against the wave
+balance solved as a linear system.
+
 Sean Bowman [10/11/2026]
 
 '''
@@ -33,14 +38,15 @@ import math
 
 import numpy as np
 import pytest
+from scipy.integrate import trapezoid
 
 from pysurf import constants, seaStates, waveTheory
 from pysurf.bathymetry import Bathymetry
 from pysurf.errors import InvalidInputError
 from pysurf.sphParticles import ParticleSystem
 from pysurf.waveMakers import (LinearPaddleMotion, PistonWaveMaker, ProgramPaddleMotion, SolitaryPaddleMotion,
-                               WaveMakerConfig, exactSolitaryWaveFluid, exactSurfaceElevation, solitaryWaveFluid,
-                               solitaryWaveVelocityField, transferFunction)
+                               WaveMakerConfig, absorptionReflection, exactSolitaryWaveFluid, exactSurfaceElevation,
+                               nearField, solitaryWaveFluid, solitaryWaveVelocityField, transferFunction)
 
 #----------------------------------------------------------------------#
 # -- Piston -- #
@@ -374,3 +380,62 @@ def testAFiringProgramsPaddleReturnsToRest():
 
     assert x[0] == pytest.approx(0.0, abs = 1e-12) and x[-1] == pytest.approx(0.0, abs = 1e-12)
     assert motion.velocity(t)[10:-10] == pytest.approx(np.gradient(x, t)[10:-10], abs = 1e-4)
+
+#----------------------------------------------------------------------#
+# -- Surface at the Paddle and Absorption -- #
+#----------------------------------------------------------------------#
+
+@pytest.mark.parametrize('kind, meanShape', [('piston', 1.0), ('flap', 0.5)])
+@pytest.mark.parametrize('kd', [0.3, 1.0, 2.5])
+def testThePaddlePushesTheWaterItsWavesTakeUp(kind, meanShape, kd):
+
+    # Over a stroke X the paddle pushes X d (half that for a flap); the travelling wave takes up
+    # TF X / k of it and the near field its integral over the distance from the face
+    distance = np.linspace(0.0, 12.0, 12001)**2 / 12.0
+    held = np.array([float(nearField(kd, kind, float(s), modes = 400)) for s in distance[::10]])
+    volume = trapezoid(held, distance[::10])
+
+    assert float(transferFunction(kd, kind)) / kd + volume == pytest.approx(meanShape, abs = 2e-4)
+
+@pytest.mark.parametrize('kind', ['piston', 'flap'])
+def testTheSurfaceFarFromALinearPaddleIsTheSea(kind):
+
+    sea = seaStates.bichromaticGroup((0.5, 0.65), (0.02, 0.015), 0.6)
+    paddle = LinearPaddleMotion(sea, kind)
+    t = np.linspace(0.0, 30.0, 301)
+    assert paddle.faceElevation(t, 6.0) == pytest.approx(sea.surfaceElevation(6.0, 0.0, t), abs = 1e-10)
+    # At the face the near field stands in phase with the displacement
+    beside = paddle.faceElevation(t) - sea.surfaceElevation(0.0, 0.0, t)
+    expected = sum(float(nearField(k * 0.6, kind)) * a * np.sin(w * t - p) for k, a, w, p in
+                   zip(sea.wavenumber, paddle.amplitudes, sea.omega, sea.phase))
+    assert beside == pytest.approx(expected, abs = 1e-12)
+
+def testTheSurfaceAtASolitaryPaddleFollowsItsMassFlux():
+
+    # Goring's paddle: U = c eta / (d + eta) with eta at the moving face
+    paddle = SolitaryPaddleMotion(0.15, 0.5, crestTime = 5.0)
+    t = np.linspace(paddle.startTime, paddle.endTime, 2001)
+    eta = paddle.faceElevation(t)
+    assert paddle.velocity(t)[1:-1] == pytest.approx((paddle.celerity * eta / (0.5 + eta))[1:-1], abs = 1e-12)
+    program = ProgramPaddleMotion(seaStates.FiringProgram([seaStates.ProgramWave(20.0, 0.15)], 0.5), distance = 10.0)
+    assert program.faceElevation(t + 20.0) == pytest.approx(program._solitary[0].faceElevation(t + 20.0), abs = 1e-15)
+
+@pytest.mark.parametrize('kind', ['piston', 'flap'])
+@pytest.mark.parametrize('kd, distance', [(0.5, 0.0), (1.0, 0.0625), (2.0, 0.0625)])
+def testTheAbsorptionReflectionSolvesTheWaveBalance(kind, kd, distance):
+
+    # Unknowns: the paddle's velocity over sqrt(g d) / d, and the wave leaving the face; the arriving wave is 1
+    omega = math.sqrt(kd * math.tanh(kd))
+    gain = 2.0 if kind == 'flap' else 1.0
+    made, held = float(transferFunction(kd, kind)), float(nearField(kd, kind, distance))
+    out, back = np.exp(-1j * kd * distance), np.exp(1j * kd * distance)
+    # The leaving wave is the full reflection plus the paddle's; the surface read is all of them and the near field
+    system = np.array([[-made / omega, 1.0], [1.0 - 1j * gain * held / omega, gain * out]], dtype = complex)
+    _, leaving = np.linalg.solve(system, np.array([1.0, -gain * back]))
+
+    assert float(absorptionReflection(kd, kind, distance)) == pytest.approx(abs(leaving), rel = 1e-10)
+
+def testAPistonAbsorbsLongWavesWhole():
+
+    assert float(absorptionReflection(1e-3)) < 1e-6
+    assert np.all(np.diff(absorptionReflection(np.linspace(0.1, 3.0, 30))) > 0.0)

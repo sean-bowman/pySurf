@@ -101,7 +101,11 @@ Eight options replace parts of that scheme, and the scheme's kernel is a choice:
                         off the wall shatters and the flow loses most of its energy by t (g/H)^1/2 =
                         10, where without the correction the energy lost follows their converged
                         single-phase solution within 0.008 of the energy released at H/Δx = 200
-                        (`validation/gpuSph/damBreakEnergy.py`, 2026-11-28).
+                        (`validation/gpuSph/damBreakEnergy.py`, 2026-11-28). A long run of low,
+                        non-breaking waves overturns with it: a standing wave of H/d = 0.1 at kd =
+                        0.5 breaks up after 10 periods, and without it stands for 18
+                        (`validation/waveMaker/standingWave.py`, 2026-12-03). Runs toward breaking
+                        use it; long runs of waves that do not break leave it off.
     momentumCorrection  the kernel gradient correction in the momentum equation, in a form whose
                         pair forces stay equal and opposite (`momentumMatrices`, `pairAccelerations`):
                         'pairAverage', Zago et al.'s (2021) B_ij = ((M_i + M_j) / 2)^-1 on the
@@ -1656,7 +1660,8 @@ class WcsphSolver:
     The WCSPH time-stepping loop.
 
     Boundary particles take part in density and pressure but are never integrated; a wave maker
-    may move them between steps by writing their positions and velocities directly.
+    may move them between steps by writing their positions and velocities directly, and a paddle
+    attached with `attachPaddle` is placed within each step.
 
     Parameters:
     -----------
@@ -1674,6 +1679,7 @@ class WcsphSolver:
         self._config = config
         self._kernel = kernel or createKernel(config.kernelType, config.dimensions)
         self._boundary = boundary
+        self._paddle = None                                            # a `waveMakers.Paddle` driving the offshore wall
 
         self._particles: ParticleSystem | None = None
         self._time: float = 0.0
@@ -2293,11 +2299,13 @@ class WcsphSolver:
 
         '''
 
-        p, config, energy = self._particles, self._config, self._energy
+        p, config, energy, paddle = self._particles, self._config, self._energy, self._paddle
         if energy is not None and (self._compiled or self._gpu is not None):
             raise ValueError('The energy budget runs on the numpy backend, or on the gpu backend through advance with '
                              'a boundary the device can enforce.')
 
+        if paddle is not None and paddle.time != self._time:
+            paddle.place(p, self._time)
         self._updatePairs()
         if config.densityFilterInterval and self._step > 0 and self._step % config.densityFilterInterval == 0:
             startEnergy = self.elasticEnergy if energy is not None else 0.0
@@ -2311,7 +2319,11 @@ class WcsphSolver:
         self._dt = cflTimeStep(self.shortestLength, self._speedOfSound, p.maxSpeed(), maxAcceleration,
                                config.cflNumber, config.maxTimeStep)
 
+        if paddle is not None and paddle.absorbing:
+            paddle.absorb(self._time, self._dt, paddle.columnMass(p))
         self._integrate(self._dt)
+        if paddle is not None:
+            paddle.place(p, self._time + self._dt)
         if self._boundary is not None:
             startEnergy = self._fluidEnergy() if energy is not None else 0.0
             self._boundary.enforce(p)
@@ -2332,9 +2344,10 @@ class WcsphSolver:
         On the GPU backend, with a boundary the device can enforce (`sphGpu.PairSums.canEnforce`),
         every step runs on the device: the state goes up once, the steps run there, and the state
         comes back once, so the particle arrays hold the state at `untilTime` and nothing between.
-        Anything that changes the particles between steps (a moving wall, particles added) needs
-        `step`; a piston holds its position and speed through the call. Otherwise this is `step` in
-        a loop.
+        A paddle (`attachPaddle`) moves on the device at every step. Anything else that changes the
+        particles between steps (a wall moved from the host, particles added) needs `step`; a
+        piston (`BedBoundary.movePiston`) holds its position and speed through the call. Otherwise
+        this is `step` in a loop.
 
         Parameters:
         -----------
@@ -2359,22 +2372,54 @@ class WcsphSolver:
         gpu.setPhysics(config.referenceDensity, self._speedOfSound, config.alphaViscosity,
                        config.boundaryViscosityFactor, np.asarray(config.gravity, dtype = float), config.xsphEpsilon,
                        config.densityFloor * config.referenceDensity)
+        paddle = self._paddle
+        if paddle is not None and paddle.time != self._time:
+            paddle.place(p, self._time)
         gpu.push(p)
         gpu.setBoundary(self._boundary, p)
+        if paddle is not None:
+            gpu.setPaddle(paddle.indices, paddle.restPositions, paddle.turning, (paddle.hingeX, paddle.hingeZ))
         interval = config.densityFilterInterval
         while self._time < untilTime and (lastStep is None or self._step < lastStep):
             maxSpeed, maxAcceleration = gpu.residentRates(bool(interval) and self._step > 0 and self._step % interval == 0)
             self._dt = cflTimeStep(self.shortestLength, self._speedOfSound, maxSpeed, maxAcceleration,
                                    config.cflNumber, config.maxTimeStep)
-            gpu.residentIntegrate(self._dt)
+            if paddle is not None and paddle.absorbing:
+                paddle.absorb(self._time, self._dt, gpu.columnMass(paddle.wallState(self._time), paddle.knotSpacing,
+                                                                  paddle.massUnit, paddle.columnBits))
+            gpu.residentIntegrate(self._dt, paddle.wallState(self._time + self._dt) if paddle is not None else None)
             self._time += self._dt
             self._step += 1
         if self._energy is not None:
             for name, value in zip(deviceTerms, gpu.energySums()):
                 self._energy[name] += value
         gpu.pull(p)
+        if paddle is not None:
+            paddle.markPlaced(self._time)
 
         return self.currentState
+
+    def attachPaddle(self, paddle) -> None:
+
+        '''
+
+        Drive the boundary's offshore wall as a wave maker's paddle (`waveMakers.Paddle`): every
+        step, from the host or on the device, places the paddle where its signal puts it at the
+        step's end, before the boundary is enforced. An absorbing paddle reads the surface at its
+        face first, at the step's start. The paddle's particles keep their indices
+        through `refine`, `merge` and `sortParticles`, which leave the boundary's in place. Attach
+        after `initialize` or `restore`; a checkpoint takes the paddle up through
+        `Paddle.state` and `Paddle.fromState`.
+
+        Raises:
+        -------
+        ValueError : If the paddle drives another boundary than the solver's.
+
+        '''
+
+        if paddle.boundary is not self._boundary:
+            raise ValueError("The paddle drives another boundary than the solver's.")
+        self._paddle = paddle
 
     def refine(self, mask: np.ndarray, lengthRatio: float = 1.0) -> int:
 
