@@ -3,7 +3,7 @@
 
 '''
 
-The ways a wave enters an SPH simulation.
+The ways a wave enters an SPH simulation, and leaves it.
 
     PistonWaveMaker     a moving wall: boundary particles on the offshore face oscillate
                         horizontally, with the stroke sized by Biesel's transfer function so the
@@ -17,6 +17,8 @@ The ways a wave enters an SPH simulation.
     Paddle              a paddle signal driving a bed's offshore wall in the solver, as a piston
                         or as a flap hinged at the bed, placed at every step from the host or on
                         the GPU; it can take in the waves that come back to it (`absorbing`)
+    DampingZone         a stretch of water whose horizontal velocity is damped, in front of a wall,
+                        so the waves that reach it do not come back
     solitaryWaveFluid   an initial condition: fluid particles laid under a first-order solitary
                         wave already in motion, with the velocity field that carries it
     exactSolitaryWaveFluid
@@ -45,6 +47,8 @@ Schäffer, H.A. & Klopman, G. (2000) -- Review of multidirectional active wave a
     J. Waterway, Port, Coastal, Ocean Eng. 126(2), 88-97 (the long-wave absorption law).
 Domínguez, J.M. et al. (2022) -- DualSPHysics: from fluid dynamics to multiphysics problems, Comput.
     Particle Mech. 9, 867-895 (the same law in a particle model).
+Perić, R. & Abdel-Maksoud, M. (2018) -- Analytical prediction of reflection coefficients for wave
+    absorbing layers in flow simulations of regular free-surface waves, Ocean Eng. 147, 132-147.
 Dean, R.G. & Dalrymple, R.A. (1991) -- Water Wave Mechanics for Engineers and Scientists, ch. 6
     (wave makers) and ch. 11 (solitary waves).
 
@@ -84,9 +88,16 @@ returning wave at full height, the wave leaving a piston stands at 0.978 of its 
 the run without the continuity correction, where theory gives 0.983; a paddle that only follows its
 signal sends out 4.1 times the target. With the correction the water overturns after about 11 periods
 at kd = 0.5 and disturbs the paddle; the check's reading there is 0.916, inside its 10 percent, and
-0.981 over periods 7 to 10. At kd = 1 it reads 0.931 against 0.953. Not validated: the flap's
-absorption, absorption in 3D, the wave a paddle makes at kd above 1, and second-order generation
-(roadmap item 18, checks 7 to 9).
+0.981 over periods 7 to 10. At kd = 1 it reads 0.931 against 0.953.
+
+The damping zone is validated against linear theory in the same tank (validation/waveMaker/damping.py,
+2026-12-03): 1.5 wavelengths of it reflect 0.18 percent at kd = 0.5 and 0.15 percent at kd = 1.0, where
+theory gives 0.01, and the wave's height along the zone follows theory to the wall.
+`dampingReflection` is checked against the zone cut into slices of constant damping within 2e-5, and
+against the settings Perić and Abdel-Maksoud (2018) ran.
+
+Not validated: the flap's absorption, absorption and damping in 3D, the wave a paddle makes at kd above
+1, and second-order generation (roadmap item 18, checks 8 and 9).
 
 Sean Bowman [10/11/2026]
 
@@ -103,6 +114,7 @@ from typing import Callable
 import numpy as np
 from scipy.integrate import solve_ivp
 from scipy.interpolate import CubicSpline
+from scipy.optimize import minimize_scalar
 
 # Local imports
 from pysurf import constants, waveTheory
@@ -361,6 +373,115 @@ def absorptionReflection(kd: np.ndarray, kind: str = 'piston', distance: float =
     felt = made * np.exp(-1j * kd * distance) - 1j * nearField(kd, kind, distance)
 
     return np.abs(1.0 - 2.0 * gain * made * np.cos(kd * distance) / (1.0 + gain * felt))
+
+def dampingReflection(length: float, strength: float, blend: Callable = np.square) -> float:
+
+    '''
+
+    The share of a wave's amplitude a damping zone in front of a wall sends back, by linear theory.
+
+    The zone damps the horizontal velocity at strength omega blend(s), s the share of the zone
+    behind the point. The vertical velocity is left alone, so the wave keeps its cosh(k z) profile
+    over the whole depth, and the flow rate along the channel, Q, follows exactly
+
+        Q'' + k^2 (1 + i strength blend) Q = 0
+
+    (Perić and Abdel-Maksoud 2018), with Q = 0 at the wall. It depends on the zone's length over
+    the wavelength and on strength alone, not on the depth.
+
+    Parameters:
+    -----------
+    length : float
+        The zone's length over the wavelength
+    strength : float
+        The damping rate at the wall over the wave's angular frequency
+    blend : Callable
+        The rate along the zone over its value at the wall, as a function of the share of the zone behind
+
+    Returns:
+    --------
+    float : 1 for no damping
+
+    '''
+
+    reach = 2.0 * math.pi * length                                   # k x over the zone
+    # From the wall back to the zone's start, where the flow is an arriving wave and its reflection
+    solution = solve_ivp(lambda back, flow: [flow[1], -(1.0 + 1j * strength * blend(1.0 - back / reach)) * flow[0]],
+                         (0.0, reach), [0.0 + 0.0j, 1.0 + 0.0j], method = 'DOP853', rtol = 1e-11, atol = 1e-13)
+    flow, slope = solution.y[0, -1], -solution.y[1, -1]
+
+    return float(abs((flow - slope / 1j) / (flow + slope / 1j)))
+
+def dampingStrength(length: float) -> float:
+
+    '''
+
+    The strength at which a damping zone of `length` wavelengths reflects least (`dampingReflection`):
+    the rate at the wall over the wave's angular frequency.
+
+    '''
+
+    strengths = np.logspace(-1.5, 2.0, 60)
+    best = int(np.argmin([dampingReflection(length, strength) for strength in strengths]))
+    low, high = strengths[max(best - 1, 0)], strengths[min(best + 1, strengths.size - 1)]
+    found = minimize_scalar(lambda log: dampingReflection(length, math.exp(log)), bounds = (math.log(low), math.log(high)),
+                            method = 'bounded')
+
+    return math.exp(found.x)
+
+@dataclass(frozen = True)
+class DampingZone:
+
+    '''
+
+    A stretch of water whose horizontal velocity is damped, so the waves that reach the wall behind
+    it do not come back: dv/dt = -rate v for the velocity's horizontal part, the rate rising as the
+    square of the distance into the zone and holding its largest value past the end. The vertical
+    velocity is left alone, so the surface settles as it does elsewhere (Perić and Abdel-Maksoud
+    2018). `WcsphSolver.attachDamping` applies it after each step's move, from the host or on the
+    device. `dampingReflection` predicts what it sends back.
+
+    Parameters:
+    -----------
+    startX : float
+        Where the zone begins, along the channel [m]
+    endX : float
+        Where its rate is largest [m]: past startX, or before it for a zone facing the other way
+    rate : float
+        The damping rate there [1/s]
+
+    '''
+
+    startX: float
+    endX: float
+    rate: float
+
+    def __post_init__(self) -> None:
+        if self.startX == self.endX:
+            raise InvalidInputError('A damping zone needs a length.', parameterName = 'endX', value = self.endX,
+                                    validRange = 'apart from startX')
+        if not self.rate > 0.0:
+            raise InvalidInputError('A damping zone needs a rate above zero.', parameterName = 'rate', value = self.rate,
+                                    validRange = '> 0')
+
+    @classmethod
+    def forWave(cls, startX: float, endX: float, period: float, depth: float, gravity: float = constants.gravity) -> DampingZone:
+
+        '''The zone that reflects a wave of `period` [s] over still-water `depth` [m] least, by linear theory.'''
+
+        omega = 2.0 * math.pi / period
+        wavelength = 2.0 * math.pi / float(waveTheory.dispersionWavenumber(omega, depth, gravity))
+
+        return cls(startX, endX, dampingStrength(abs(endX - startX) / wavelength) * omega)
+
+    def rates(self, x: np.ndarray) -> np.ndarray:
+        '''The damping rate [1/s] at places along the channel [m].'''
+        return self.rate * np.clip((np.asarray(x, dtype = float) - self.startX) / (self.endX - self.startX), 0.0, 1.0)**2
+
+    def damp(self, particles: ParticleSystem, timeStep: float) -> None:
+        '''Damp the fluid's horizontal velocities over `timeStep` [s], as the device does (`sphGpu.dampHorizontal`).'''
+        fluid = particles.isFluid
+        particles.velocities[fluid, :-1] *= np.exp(-timeStep * self.rates(particles.positions[fluid, 0]))[:, None]
 
 def smoothRamp(t: np.ndarray, rampTime: float) -> tuple[np.ndarray, np.ndarray]:
 

@@ -1463,6 +1463,26 @@ def placePaddle(positions: wp.array(dtype = wp.vec3d), velocities: wp.array(dtyp
     velocities[i] = v
 
 @wp.kernel
+def dampHorizontal(positions: wp.array(dtype = wp.vec3d), velocities: wp.array(dtype = wp.vec3d),
+                   fluid: wp.array(dtype = wp.uint8), vertical: int, startX: wp.float64, span: wp.float64,
+                   rate: wp.float64, timeStep: wp.float64):
+
+    '''`waveMakers.DampingZone.damp`: the fluid's horizontal velocity damped over a step inside a zone.'''
+
+    i = wp.tid()
+    if fluid[i] == wp.uint8(0):
+        return
+    share = wp.clamp((positions[i][0] - startX) / span, wp.float64(0.0), wp.float64(1.0))
+    if share <= wp.float64(0.0):
+        return
+    factor = wp.exp(-timeStep * rate * share * share)
+    v = velocities[i]
+    v[0] = v[0] * factor
+    if vertical == 2:
+        v[1] = v[1] * factor
+    velocities[i] = v
+
+@wp.kernel
 def sumColumn(positions: wp.array(dtype = wp.vec3d), masses: wp.array(dtype = float), fluid: wp.array(dtype = wp.uint8),
               vertical: int, wallX: wp.float64, hingeZ: wp.float64, lean: wp.float64, knotSpacing: wp.float64,
               scale: wp.float64, total: wp.array(dtype = wp.int64)):
@@ -1748,6 +1768,7 @@ class PairSums:
         self._staging: dict[str, wp.array] = {}
         self._maxima = wp.zeros(2, dtype = wp.float64, device = self.device)
         self._column = wp.zeros(1, dtype = wp.int64, device = self.device)
+        self._dampers: list[tuple[float, float, float]] = []             # (start, span, rate) of each damping zone
 
     # -- Private Helper Methods -- #
     def _reserve(self, count: int) -> None:
@@ -2465,6 +2486,10 @@ class PairSums:
             self._enforcement[1][slot:slot + 6] = [float(wall['wallX']), float(wall['speed']), cosine, sine,
                                                    paddle['hinge'][1], float(wall['turnRate'])]
 
+    def setDamping(self, zones: list) -> None:
+        '''The damping zones (`waveMakers.DampingZone`) `residentIntegrate` applies; none clears them.'''
+        self._dampers = [(float(zone.startX), float(zone.endX - zone.startX), float(zone.rate)) for zone in zones]
+
     def columnMass(self, wall: dict, knotSpacing: float, unit: float, bits: int) -> float:
 
         '''
@@ -2603,9 +2628,9 @@ class PairSums:
         '''
 
         The second half of a device step: kick the fluid velocity, advance every density with the
-        kicked velocity, drift the fluid with the XSPH transport velocity, place the paddle at the
-        step's end (`movePaddle`, given `paddleWall`), and enforce the boundary set by
-        `setBoundary`.
+        kicked velocity, drift the fluid with the XSPH transport velocity, damp it in the zones
+        `setDamping` set, place the paddle at the step's end (`movePaddle`, given `paddleWall`), and
+        enforce the boundary set by `setBoundary`.
 
         '''
 
@@ -2639,6 +2664,9 @@ class PairSums:
                              d['velocityChanges'] if shifting else d['vector'], 1 if shifting else 0,
                              d['densities64'], d['fluid'], timeStep, self.period, tracked, d['masses'],
                              wp.vec3d(*g)] + self._energyInputs + [budget['energies']])
+        for startX, span, rate in self._dampers:
+            self._launch(dampHorizontal, [d['positions'], d['velocities64'], d['fluid'], self.dimensions - 1, startX, span,
+                                          rate, timeStep])
         if paddleWall is not None:
             self.movePaddle(paddleWall)
         self.enforceBoundary()

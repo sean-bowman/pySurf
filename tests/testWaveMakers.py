@@ -30,6 +30,11 @@ water a paddle pushes being what the travelling wave and the near field take up;
 face against the sea itself far from the paddle; and the closed-form re-reflection against the wave
 balance solved as a linear system.
 
+The damping zone's predicted reflection (item 18d) against the same zone cut into slices of constant
+damping, whose flow joins by 2 x 2 matrices, and against the settings Perić and Abdel-Maksoud (2018)
+ran: near the least reflection at gamma = 10 rad/s for a 1.6 s wave over two wavelengths, under 1
+percent there.
+
 Sean Bowman [10/11/2026]
 
 '''
@@ -44,9 +49,10 @@ from pysurf import constants, seaStates, waveTheory
 from pysurf.bathymetry import Bathymetry
 from pysurf.errors import InvalidInputError
 from pysurf.sphParticles import ParticleSystem
-from pysurf.waveMakers import (LinearPaddleMotion, PistonWaveMaker, ProgramPaddleMotion, SolitaryPaddleMotion,
-                               WaveMakerConfig, absorptionReflection, exactSolitaryWaveFluid, exactSurfaceElevation,
-                               nearField, solitaryWaveFluid, solitaryWaveVelocityField, transferFunction)
+from pysurf.waveMakers import (DampingZone, LinearPaddleMotion, PistonWaveMaker, ProgramPaddleMotion, SolitaryPaddleMotion,
+                               WaveMakerConfig, absorptionReflection, dampingReflection, dampingStrength,
+                               exactSolitaryWaveFluid, exactSurfaceElevation, nearField, solitaryWaveFluid,
+                               solitaryWaveVelocityField, transferFunction)
 
 #----------------------------------------------------------------------#
 # -- Piston -- #
@@ -439,3 +445,63 @@ def testAPistonAbsorbsLongWavesWhole():
 
     assert float(absorptionReflection(1e-3)) < 1e-6
     assert np.all(np.diff(absorptionReflection(np.linspace(0.1, 3.0, 30))) > 0.0)
+
+#----------------------------------------------------------------------#
+# -- Damping Zone -- #
+#----------------------------------------------------------------------#
+
+def slicedReflection(length: float, strength: float, slices: int) -> float:
+
+    '''A damping zone cut into slices of constant damping, each slice's flow a pair of exponentials joined to the next.'''
+
+    reach = 2.0 * math.pi * length
+    width = reach / slices
+    state = np.array([0.0 + 0.0j, 1.0 + 0.0j])                              # the flow and its slope at the wall
+    for index in range(slices):                                              # from the wall back
+        share = 1.0 - (index + 0.5) / slices
+        root = np.sqrt(1.0 + 1j * strength * share**2)                       # the wavenumber over k in the slice
+        # Across a slice, q'' = -root^2 q, the state going backwards in x
+        state = np.array([[np.cos(root * width), np.sin(root * width) / root],
+                          [-root * np.sin(root * width), np.cos(root * width)]]) @ state
+    flow, slope = state[0], -state[1]
+
+    return float(abs((flow - slope / 1j) / (flow + slope / 1j)))
+
+@pytest.mark.parametrize('length, strength', [(0.5, 2.6), (1.5, 1.0), (1.5, 2.2), (1.5, 20.0)])
+def testTheDampingReflectionMatchesTheZoneCutIntoSlices(length, strength):
+
+    assert dampingReflection(length, strength) == pytest.approx(slicedReflection(length, strength, 4000), abs = 2e-5)
+
+def testAnUndampedZoneReflectsWhole():
+
+    assert dampingReflection(1.5, 0.0) == pytest.approx(1.0, rel = 1e-9)
+
+def testTheDampingReflectionReproducesPericsSettings():
+
+    # gamma = 10, 2.5 rad/s over omega 3.927 rad/s, their exponential blending, two wavelengths of zone
+    def exponential(share):
+        return (np.exp(share**2) - 1.0) / (math.e - 1.0)
+    omega = 2.0 * math.pi / 1.6
+    assert dampingReflection(2.0, 10.0 / omega, exponential) < 0.01
+    assert dampingReflection(2.0, 2.5 / omega, exponential) > 0.1
+
+def testTheDampingStrengthReflectsLeast():
+
+    for length in (0.5, 1.5, 2.0):
+        best = dampingStrength(length)
+        least = dampingReflection(length, best)
+        assert least <= dampingReflection(length, 0.8 * best) and least <= dampingReflection(length, 1.25 * best)
+    assert dampingReflection(1.5, dampingStrength(1.5)) < 0.002
+
+def testADampingZoneRisesWithTheSquareOfTheDistanceIntoIt():
+
+    zone = DampingZone(2.0, 6.0, 4.0)
+    assert zone.rates([1.0, 2.0, 4.0, 6.0, 9.0]) == pytest.approx([0.0, 0.0, 1.0, 4.0, 4.0])
+    # Facing the other way
+    assert DampingZone(6.0, 2.0, 4.0).rates([7.0, 4.0, 2.0, 1.0]) == pytest.approx([0.0, 1.0, 4.0, 4.0])
+    for arguments in ((2.0, 2.0, 4.0), (2.0, 6.0, 0.0)):
+        with pytest.raises(InvalidInputError):
+            DampingZone(*arguments)
+    # For a wave: its strength over its angular frequency
+    wave = DampingZone.forWave(0.0, 18.85, 4.174, 1.0)
+    assert wave.rate == pytest.approx(dampingStrength(1.5) * 2.0 * math.pi / 4.174, rel = 1e-3)

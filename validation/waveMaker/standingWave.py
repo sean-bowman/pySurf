@@ -42,31 +42,18 @@ Sean Bowman [12/03/2026]
 '''
 
 import argparse
-import json
 import math
-import sys
 import time as timeModule
-from pathlib import Path
 
 import numpy as np
 
-here = Path(__file__).resolve().parent
-repoRoot = here.parents[1]
-sys.path.insert(0, str(repoRoot / 'src'))
-sys.path.insert(0, str(here))
+from common import columnWeights, constants, depth, fieldsDir, flatTank, waveScheme, writeRecord
+from pysurf.sphSolver import WcsphSolver
 
-from absorption import columnWeights, resultsDir  # noqa: E402
-from pysurf import constants  # noqa: E402
-from pysurf.bathymetry import Bathymetry  # noqa: E402
-from pysurf.sphBoundaries import BedBoundary  # noqa: E402
-from pysurf.sphParticles import ParticleSystem, latticePoints  # noqa: E402
-from pysurf.sphSolver import SimulationConfig, WcsphSolver  # noqa: E402
-
-depth, kd, heightRatio = 1.0, 0.5, 0.1
+kd, heightRatio = 0.5, 0.1
 perPeriod, breakUpRoughness = 20, 0.004
 forms = {'base': {}, 'noCorrection': {'continuityCorrection': False}, 'noLimiter': {'viscosityLimiter': False},
          'shifting': {'particleShifting': True}}
-fieldsDir = repoRoot / 'temp' / 'item18'
 
 def finiteHeightPeriod(kd: float, steepness: float) -> float:
 
@@ -84,23 +71,12 @@ def run(form: str, perDepth: int, periods: float) -> None:
     k = 2.0 * math.pi / length
     omega = math.sqrt(constants.gravity * k * math.tanh(k * depth))
     period, amplitude = 2.0 * math.pi / omega, 0.5 * heightRatio * depth
-    layers = 6
-    bed = Bathymetry([0.0, length], [0.0, 0.0], stillWaterLevel = depth)
-    boundary = BedBoundary(bed, spacing, nLayers = layers, wallTop = 2.0 * depth, endWallTop = 2.0 * depth)
-    fluid = latticePoints([0.0, 0.0], [length, depth], spacing)
     # A flat surface moving at t = 0: eta = A sin(omega t) cos(k x)
-    velocity = amplitude * omega / math.sinh(k * depth) * np.column_stack([
-        -np.cosh(k * fluid[:, 1]) * np.sin(k * fluid[:, 0]), np.sinh(k * fluid[:, 1]) * np.cos(k * fluid[:, 0])])
-    particles = ParticleSystem.assemble(fluid, boundary.positions(), spacing, constants.freshwaterDensity, velocity)
-    margin = (layers + 1.0) * spacing
-    options = {'continuityCorrection': True, 'viscosityLimiter': True, 'particleShifting': False, **forms[form]}
-    config = SimulationConfig(domainMin = np.array([-margin, -margin]), domainMax = np.array([length + margin, 2.0 * depth]),
-                              particleSpacing = spacing, smoothingLengthRatio = 3.0,
-                              referenceDensity = constants.freshwaterDensity, gravity = np.array([0.0, -constants.gravity]),
-                              maxTimeStep = 1.0, speedOfSound = 10.0 * math.sqrt(constants.gravity * depth),
-                              alphaViscosity = 0.01, backend = 'gpu', initialSurface = lambda x: depth + 0.0 * x,
-                              kernelType = 'wendlandC2', densityFilterInterval = 0, densityDiffusion = 'hydrostatic',
-                              xsphEpsilon = 0.0, wallPressure = 'extrapolated', densityFloor = 0.9, **options)
+    def moving(fluid: np.ndarray) -> np.ndarray:
+        return amplitude * omega / math.sinh(k * depth) * np.column_stack([
+            -np.cosh(k * fluid[:, 1]) * np.sin(k * fluid[:, 0]), np.sinh(k * fluid[:, 1]) * np.cos(k * fluid[:, 0])])
+    boundary, particles = flatTank(length, 0.0, spacing, moving)
+    config = waveScheme(length, spacing, **forms[form])
     solver = WcsphSolver(config, boundary = boundary)
     solver.initialize(particles)
     mask = particles.isFluid
@@ -152,8 +128,7 @@ def summarize(form: str) -> dict:
               'heightOverFirst': [{'time': w['time'], 'height': w['height'] / windows[0]['height']} for w in windows],
               'periodOverLinear': 1.0 / (1.0 - drift / (2.0 * math.pi)) if math.isfinite(drift) else None,
               'periodOverLinearExpected': finiteHeightPeriod(kd, kd * 0.5 * heightRatio)}
-    resultsDir.mkdir(parents = True, exist_ok = True)
-    (resultsDir / f'standingWave_{form}.json').write_text(json.dumps(record, indent = 1), encoding = 'utf-8', newline = '\n')
+    writeRecord(f'standingWave_{form}', record)
     end = record['breakUpTime'] or record['periods']
     kept = [w for w in record['heightOverFirst'] if w['time'] + 1.0 <= end]
     print(f'{form}: {"breaks up at " + format(record["breakUpTime"], ".1f") + " T" if broken.size else "does not break up in " + format(times[-1], ".0f") + " T"}; '

@@ -2,8 +2,8 @@
 
 '''
 
-Checks of `waveMakers.Paddle`, the wave maker's paddle in the SPH solver (particle methods roadmap,
-items 18b and 18c).
+Checks of `waveMakers.Paddle`, the wave maker's paddle in the SPH solver, and of the damping zone
+that takes waves out at the other end (particle methods roadmap, items 18b to 18d).
 
 Placement is checked against its construction: a piston's particles stand at their rest places
 moved by the signal's displacement and move at its velocity; a flap's turn rigidly about the hinge
@@ -44,7 +44,7 @@ from pysurf.seaStates import Sea
 from pysurf.sphBoundaries import BedBoundary
 from pysurf.sphParticles import ParticleSystem, latticePoints
 from pysurf.sphSolver import SimulationConfig, WcsphSolver
-from pysurf.waveMakers import LinearPaddleMotion, Paddle
+from pysurf.waveMakers import DampingZone, LinearPaddleMotion, Paddle
 
 try:
     import warp as wp
@@ -478,3 +478,66 @@ def testAnAbsorbingRunRepeatsAndResumesBitForBit(kind, resident):
     assert paddleA.absorption == paddleB.absorption and paddleA.absorption['correction'] != 0.0
     for name in ('positions', 'velocities', 'densities', 'pressures'):
         assert np.array_equal(getattr(a, name), getattr(b, name)), name
+
+#----------------------------------------------------------------------#
+# -- Damping Zone -- #
+#----------------------------------------------------------------------#
+
+def testADampingZoneDampsOnlyTheHorizontalVelocity():
+
+    boundary, particles = channel()
+    particles.velocities[particles.isFluid] = [2.0, 3.0]
+    start = particles.velocities.copy()
+    zone = DampingZone(1.0, 3.0, 5.0)
+    zone.damp(particles, 0.01)
+    fluid = particles.isFluid
+    expected = 2.0 * np.exp(-0.01 * zone.rates(particles.positions[fluid, 0]))
+
+    assert particles.velocities[fluid, 0] == pytest.approx(expected, rel = 1e-14)
+    assert np.array_equal(particles.velocities[fluid, 1], start[fluid, 1])
+    assert np.array_equal(particles.velocities[~fluid], start[~fluid])
+    assert particles.velocities[fluid & (particles.positions[:, 0] < 1.0), 0] == pytest.approx(2.0)
+
+def dampedChannel(resident: bool, zones: list) -> tuple[WcsphSolver, ParticleSystem]:
+    boundary, particles = channel()
+    solver = solverFor(boundary, particles)
+    solver.attachDamping(*zones)
+    particles.velocities[particles.isFluid, 0] = 0.1 * np.sin(math.pi * particles.positions[particles.isFluid, 0] / length)
+    if resident:
+        solver.advance(0.05)
+    else:
+        while solver.time < 0.05 - 1e-12:
+            solver.step()
+    return solver, particles
+
+@needsWarp
+def testTheDeviceDampsAsTheHostDoes():
+
+    zones = [DampingZone(2.0, 4.0, 6.0), DampingZone(0.5, 0.0, 3.0)]
+    host, hostParticles = dampedChannel(False, zones)
+    device, deviceParticles = dampedChannel(True, zones)
+    free, freeParticles = dampedChannel(True, [])
+    fluid = hostParticles.isFluid
+
+    assert device.time == host.time
+    assert deviceParticles.velocities[fluid] == pytest.approx(hostParticles.velocities[fluid], abs = 1e-9)
+    # The zones took speed out, and only where they are: past x = 3.5 the rate is 3.4 / s or more, 16 percent over the run
+    inside = fluid & (hostParticles.positions[:, 0] > 3.5)
+    outside = fluid & (hostParticles.positions[:, 0] > 1.0) & (hostParticles.positions[:, 0] < 1.8)
+    speed = {name: np.sqrt(np.mean(p.velocities[inside, 0]**2)) for name, p in (('damped', hostParticles), ('free', freeParticles))}
+    assert speed['damped'] < 0.9 * speed['free']
+    assert hostParticles.velocities[outside, 0] == pytest.approx(freeParticles.velocities[outside, 0], abs = 2e-3)
+
+@needsWarp
+def testTheEnergyBudgetAndADampingZoneRefuseEachOther():
+
+    damped, _ = dampedChannel(True, [DampingZone(2.0, 4.0, 6.0)])
+    boundary, particles = channel()
+    solver = solverFor(boundary, particles)
+    solver.trackEnergy()
+    with pytest.raises(ValueError):
+        solver.attachDamping(DampingZone(2.0, 4.0, 6.0))
+    with pytest.raises(ValueError):
+        damped.trackEnergy()
+    damped.attachDamping()
+    damped.trackEnergy()

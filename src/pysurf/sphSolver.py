@@ -1680,6 +1680,7 @@ class WcsphSolver:
         self._kernel = kernel or createKernel(config.kernelType, config.dimensions)
         self._boundary = boundary
         self._paddle = None                                            # a `waveMakers.Paddle` driving the offshore wall
+        self._damping: list = []                                       # `waveMakers.DampingZone`s
 
         self._particles: ParticleSystem | None = None
         self._time: float = 0.0
@@ -2322,6 +2323,8 @@ class WcsphSolver:
         if paddle is not None and paddle.absorbing:
             paddle.absorb(self._time, self._dt, paddle.columnMass(p))
         self._integrate(self._dt)
+        for zone in self._damping:
+            zone.damp(p, self._dt)
         if paddle is not None:
             paddle.place(p, self._time + self._dt)
         if self._boundary is not None:
@@ -2377,6 +2380,7 @@ class WcsphSolver:
             paddle.place(p, self._time)
         gpu.push(p)
         gpu.setBoundary(self._boundary, p)
+        gpu.setDamping(self._damping)
         if paddle is not None:
             gpu.setPaddle(paddle.indices, paddle.restPositions, paddle.turning, (paddle.hingeX, paddle.hingeZ))
         interval = config.densityFilterInterval
@@ -2420,6 +2424,24 @@ class WcsphSolver:
         if paddle.boundary is not self._boundary:
             raise ValueError("The paddle drives another boundary than the solver's.")
         self._paddle = paddle
+
+    def attachDamping(self, *zones) -> None:
+
+        '''
+
+        Damp the horizontal velocity of the fluid in `zones` (`waveMakers.DampingZone`) after each
+        step's move, from the host or on the device, so the waves that reach them do not come back.
+        They replace any attached before. A checkpoint does not hold them; attach them again.
+
+        Raises:
+        -------
+        ValueError : With the energy budget on, which does not hold what the zones take out.
+
+        '''
+
+        if zones and self._energy is not None:
+            raise ValueError("The energy budget does not hold a damping zone's loss; stop it first.")
+        self._damping = list(zones)
 
     def refine(self, mask: np.ndarray, lengthRatio: float = 1.0) -> int:
 
@@ -2579,6 +2601,8 @@ class WcsphSolver:
                              f"momentumCorrection is '{self._config.momentumCorrection}'.")
         if enabled and self._semiAnalytical:
             raise ValueError("The energy budget splits the particle walls' terms; wallModel is 'semiAnalytical'.")
+        if enabled and self._damping:
+            raise ValueError("The energy budget does not hold a damping zone's loss; detach the zones first.")
         self._energy = zeroBudget() if enabled else None
         if self._gpu is not None:
             self._gpu.setEnergyBudget(enabled)

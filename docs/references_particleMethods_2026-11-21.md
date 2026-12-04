@@ -30,6 +30,7 @@ Five sources from graphics SPH, set against pySurf's SPH scheme, with the DOIs o
     - [Active Absorption of Multidirectional Waves](#active-absorption-of-multidirectional-waves)
     - [Enhancing Active Wave Absorption in RANS Models](#enhancing-active-wave-absorption-in-rans-models)
     - [DualSPHysics: From Fluid Dynamics to Multiphysics Problems](#dualsphysics-from-fluid-dynamics-to-multiphysics-problems)
+    - [Analytical Prediction of Reflection Coefficients for Wave Absorbing Layers in Flow Simulations of Regular Free-Surface Waves](#analytical-prediction-of-reflection-coefficients-for-wave-absorbing-layers-in-flow-simulations-of-regular-free-surface-waves)
   - [References these sources lead to](#references-these-sources-lead-to)
   - [DOIs of references pySurf cites](#dois-of-references-pysurf-cites)
   - [Copies to procure](#copies-to-procure)
@@ -283,6 +284,17 @@ Five sources from graphics SPH, set against pySurf's SPH scheme, with the DOIs o
   - The paddle's velocity is the signal's plus sqrt(g / d) times the target surface less the measured one (eq. 45), integrated by the trapezoidal rule (46).
   - The surface is read five spacings in front of the paddle, where the interpolated mass up a column falls under 0.4 of a particle's in 2D and 0.5 in 3D; absorption starts after the ramp, and the paddle's acceleration is held to twice the signal's largest.
   - A correction for the paddle's drift is optional and off by default.
+
+### Analytical Prediction of Reflection Coefficients for Wave Absorbing Layers in Flow Simulations of Regular Free-Surface Waves
+
+- **URL:** [https://doi.org/10.1016/j.oceaneng.2017.10.009](https://doi.org/10.1016/j.oceaneng.2017.10.009) (Perić & Abdel-Maksoud, Ocean Eng. 147, 132-147, 2018; preprint arXiv:1705.06940; docs/papers/peric2018.pdf)
+- **Accessed:** 2026-12-03
+- **Relevance:** The theory of the damping zone roadmap item 18d builds, behind `waveMakers.dampingReflection` and the zone's strength.
+- **Key findings:**
+  - Damping the horizontal velocity at a rate b(x) gamma turns the wave's equation into X_tt = c^2 X_xx - gamma b X_t, whose reflection follows from the zone cut into slices (section 3); the damping scales with the wave's frequency and the zone's length with its wavelength (eq. 11).
+  - Simulated and predicted reflection agree across zones 0.25 to 2 wavelengths long; the predicted best strength holds in the runs (section 5).
+  - Forcing the vertical velocity past the best strength draws a net flow of water into the zone, which the theory leaves out; forcing only the horizontal velocity matched it throughout.
+  - The strength should be set for each wave; a default one can reflect much of it.
 
 ## References these sources lead to
 
