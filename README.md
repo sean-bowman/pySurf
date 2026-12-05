@@ -21,6 +21,7 @@ The package lives under `src/pysurf/`. A facade class runs each model, and singl
   - [Peeling breaker (3D, potential flow slices handed to SPH)](#peeling-breaker-3d-potential-flow-slices-handed-to-sph)
   - [Particle model (SPH on a GPU)](#particle-model-sph-on-a-gpu)
   - [Breaking over a 3D bed (GPU SPH)](#breaking-over-a-3d-bed-gpu-sph)
+  - [Wave quality](#wave-quality)
   - [Free surface (Serre-Green-Naghdi)](#free-surface-serre-green-naghdi)
   - [Reef break (swell, Serre-Green-Naghdi)](#reef-break-swell-serre-green-naghdi)
   - [Reef overturn (SGN train handed to potential flow)](#reef-overturn-sgn-train-handed-to-potential-flow)
@@ -405,6 +406,44 @@ The animations in `examples/breakingWave3D/`:
 - [pipelineLeft16.mp4](examples/breakingWave3D/pipelineLeft16.mp4): a measured bed, the left at Pipeline, Oahu. The bed is the USACE 2013 topobathy lidar with depths capped at 10 m, turned so a 3 m solitary wave from 295 degrees travels along +x, in a tank 160 m across with 15 sections. At 16 particles per depth with the crest zone the run took 10.5 GPU hours. The break starts toward the south-southwest end of the tank and peels along the crest toward the north-northeast at about twice the crest's speed.
 - [pipelineStrips16.mp4](examples/breakingWave3D/pipelineStrips16.mp4): six of its sections, 20 m apart, side on at true scale and stacked so the peel runs down the frame. Each lip throws a sheet one or two split particles (0.3 m) thick that breaks into droplets before it lands, so no tube closes. Not validated: 16 particles per depth is below the model's claim, and the overturn lies past the breaking point.
 
+### Wave quality
+
+![Wave quality read from the 3D runs: the measures on a peel built in closed form, the turned Surf Ranch reef in plan as one section breaks, each section's peel angle and speeds, the oblique reef's break points against the closed form, the 2D overturn with its fitted curve, and the readings over their references](examples/breakingWave3D/waveQuality.png)
+
+```python
+from pysurf import waveQuality
+
+peel = waveQuality.peel(stations, breakingTimes, breakingX, breakingHeights = heights, crestLine = crestAt)
+peel.summary()                                   # each section's peel, and the ride
+waveQuality.barrel(jet, impactHeight)            # the tube at jet impact
+```
+
+`waveQuality` reads the measures a surf break or a wave pool is judged by from a run's breaking points, its crest and its overturn:
+
+- **Peel angle** α: the angle in plan between the break point's track over the bed and the unbroken crest beside the break point at its break (Walker 1974; Hutt et al. 2001, through Scarfe et al. 2003). 0° is a close-out.
+- **Peel rate** $V_p$: the break point's speed along the crest.
+- **Downline velocity** $V_b$: the break point's speed over the bed, the least speed of a surfer who holds the pocket. A break point that stays on the crest moves it normal to itself at $V_b \sin\alpha$, so $V_p = c_n / \tan\alpha$ and $V_b = c_n / \sin\alpha$; on a run the crest's measured speed checks α.
+- **Ride**: the break point's track over the sections that break one after another, its length and duration.
+- **Shoulder width**: the crest ahead of the break point, at its break, that stands at least half the breaking height above still water.
+- **Breaking intensity**: Mead and Black's (2001) vortex ratio, $L/W$ of the Longuet-Higgins cubic fitted to the tube at jet impact, beside the ratio their regression gives for the bed's orthogonal gradient $m$, $0.065/m + 0.821$.
+- **Barrel**: $W/L$, $A_O/H_I^2$ and $\theta_O$ at jet impact (Feddersen et al. 2023, 2024).
+- **Shape**: the skewness and asymmetry of a surface record (Elgar and Guza 1985).
+
+Kelly Slater Wave Company judge their pool by most of these and publish no definitions (Fincham and Pieszka 2023). The downline velocity, the ride and the shoulder follow no published definition; each is this module's own. On inputs built in closed form the measures match their closed forms (`tests/testWaveQuality.py`): α and both speeds within 1e-9 on a steady peel, inside three standard errors with the break points scattered half a spacing, the local α on a curved crest within the fitting window's bound, and the skewness and asymmetry of two harmonics within 1e-6. A measure read from a run carries that run's validation status, not a new one ([validation/waveQuality/](validation/waveQuality/peelReadings.py)):
+
+| Reading | Reference | Model | Verdict |
+| --- | --- | --- | --- |
+| Peel angle on the oblique reef at 30°, 16 particles per depth, tank 16 $d$ across | Closed form, 30° | 32.1 ± 0.3° | Reported: the break's known creep (above) |
+| Downline velocity, the same ($d$ = 1 m) | Closed form, $c_0 / \sin 30°$ = 7.83 m/s | 7.15 m/s, -8.6% | Reported |
+| Peel on the turned Surf Ranch reef, 32 particles per depth with the zone, five sections clear of the far wall ($d$ = 1 m) | | α 19° to 22°, $V_b$ 10.1 to 11.0 m/s, $V_p$ 9.4 to 10.3 m/s | Reported |
+| The crest's speed normal to itself, the same five sections | $V_b \sin\alpha$ | 3.55 to 3.66 m/s measured on the face, 3.34 to 3.96 implied | Consistent |
+| Vortex ratio $L/W$, 2D Surf Ranch overturn at impact | Mead and Black's regression at $m$ = 0.0693, 1.76 | 2.59, +48% | Context: fitted to natural breaks under irregular waves ($R^2$ = 0.71) |
+| $W/L$ at impact, the turned reef's seven sections | Feddersen et al. (2023), field, 0.38 | 0.242 to 0.276 | Reported: the 3D overturn lies outside the claim |
+
+The turned reef's shoulder reaches the far wall from every section, and its ride is the span: a tank 4 $d$ across gives lower bounds for both. Next to the far wall the crest bends and the crest speed the peel implies falls to 2.7 and 1.7 m/s against 3.6 measured, so the peel there is the wall's. The pool itself peels far more slowly against its crest: Feddersen et al. (2023) report the soliton travelling at 25.5° to the foil's path, which tows at about 7.4 m/s, so the crest meets the bar at about 64.5° and $V_b \approx 1.1\,c_n$, where the tank's contours at 25° give $V_b \approx 2.9\,c_n$.
+
+- [peelPlan32.mp4](examples/breakingWave3D/peelPlan32.mp4): the turned Surf Ranch run in plan through the peel, the water's height with the crest's face at half height and each section's break point as it breaks, above the section at $y$ = 2 $d$ side on. Not validated past the breaking point.
+
 ### Free surface (Serre-Green-Naghdi)
 
 ```python
@@ -537,6 +576,7 @@ python -m pysurf.WaterSim   # Run default sloshing tank
 | `sphPacking` | Laid particles relaxed into an arrangement the SPH pressure sum holds at rest (Colagrossi et al. 2012); `sphPackingGpu` runs it on the GPU |
 | `waveMakers` | Piston wave maker; paddle signals for a piston or a flap (any long-crested sea, a regular wave with Madsen's second harmonic, Goring's solitary wave, a pool's firing program); `Paddle`, which drives a bed's offshore wall as a piston or flap in the solver, from the host or on the GPU, and can take in the waves that come back to it; `DampingZone`, which takes waves out at the other end; first-order and exact solitary wave initial conditions, in 2D and across a 3D bed |
 | `waveBreaking` | For particles: free-surface profile, front face lean, breaking tracker, waterline and runup, kinematic breaking detector. For surface profiles: crest, wave front and its steepest slope, breaking tracker |
+| `waveQuality` | What a surfer judges a wave by: peel angle, peel rate, downline velocity, ride and shoulder from sections' breaking points and the crest; vortex ratio, $W/L$, $A_O/H_I^2$ and $\theta_O$ at jet impact; skewness and asymmetry of a surface record |
 | `constants` | Gravity and water properties |
 
 ### Shared
@@ -581,6 +621,7 @@ repo_root/
 ├── validation/overturning/          The boundary element model's runs outside the suite: the smoothing diagnostic and the steep reef face
 ├── validation/rendering/            Where the whitewater starts on the Surf Ranch run, against the breaking tracker
 ├── validation/steadyWaves/          The steady waves' Bernoulli peaks against Maklakov's at five depths
+├── validation/waveQuality/          Peel and barrel measures read from the 3D and 2D runs already made
 ├── validation/waveMaker/            The absorbing paddle, the damping zone and the second harmonic in a tank, the long-lived standing wave the first exposed, and a train breaking over Blenkinsopp and Chaplin's reef
 │
 └── src/
@@ -628,6 +669,7 @@ repo_root/
         ├── sgnHandoff.py            SGN state to the boundary element model
         ├── waveMakers.py            Piston wave maker, paddle signals and paddle, solitary initial condition
         ├── waveBreaking.py          Free surface, breaking point, runup
+        ├── waveQuality.py           Peel angle and speeds, ride, shoulder, vortex ratio, skewness and asymmetry
         │
         └── WaterSim/                Ready-to-run SPH scenarios → see WaterSim/README.md
             ├── runner.py             Command-line entry point
@@ -696,6 +738,8 @@ The δ-SPH validation runs in the tables above (Grilli's breaking point, the Sur
 - [X] Fins on the generated board, calibrated to the reference thruster's, with the board's mass properties and the surface points and signed distance a coupling needs
 - [X] Wave inputs for generators: steady waves of any height in any depth, spectra and directional seas, groups with their bound long waves, surf pool firing programs, and measured buoy seas
 - [X] Periodic waves from an absorbing paddle in the SPH tank, with a damping zone and Madsen's second-order stroke, breaking over Blenkinsopp and Chaplin's (2008) reef (`waveMakers.Paddle`, `DampingZone`)
+- [X] Wave quality measures from 2D and 3D runs: peel angle, peel rate, downline velocity, ride, shoulder, vortex ratio and the barrel at jet impact (`waveQuality`)
+- [ ] The Surf Ranch pool's own peel, its crest at about 64.5° to the bar, against the field's peel angle and foil speed (Feddersen et al. 2023)
 - [ ] Replacement values for the `flat` and `medium` rocker presets, which put the deck below the bottom
 - [ ] The board riding the SPH wave: its motion from the water's forces, the water feeling the board
 - [ ] SGN breaking that dissipates as a plunging breaker does on a steep reef, bringing the reef train's reflection and transmission to the flume's
@@ -754,6 +798,12 @@ The annotated bibliography of the particle methods literature, with the DOIs of 
 
 - Paine, Frank. *The Science of Surfing*. Cambridge University Press.
 - Finney, Ben & Houston, James. *Surfing: A History of the Ancient Hawaiian Sport*.
+- Walker, J.R. (1974). Recreational surf parameters. Technical Report 30, Look Laboratory, University of Hawaii.
+- Hutt, J.A., Black, K.P. & Mead, S.T. (2001). Classification of surf breaks in relation to surfing skill. *Journal of Coastal Research* SI 29, 66-81.
+- Mead, S.T. & Black, K.P. (2001). Predicting the breaking intensity of surfing waves. *Journal of Coastal Research* SI 29, 51-65.
+- Scarfe, B.E., Elwany, M.H.S., Mead, S.T. & Black, K.P. (2003). The science of surfing waves and surfing breaks: a review. Scripps Institution of Oceanography Technical Report, <https://escholarship.org/uc/item/6h72j1fz>.
+- Elgar, S. & Guza, R.T. (1985). Observations of bispectra of shoaling surface gravity waves. *Journal of Fluid Mechanics* 161, 425-448. <https://doi.org/10.1017/S0022112085003007>
+- Fincham, A. & Pieszka, M. (2023). The effect of reef geometry on breaking wave shape: computational and field data comparative study. *Coastal Engineering Proceedings* 37, waves.28. <https://doi.org/10.9753/icce.v37.waves.28>
 
 ---
 

@@ -1,0 +1,17 @@
+{
+ "run": "validation/gpuSph/results/surfRanchBem.pkl",
+ "faceSlope": 0.0693,
+ "vortexRatio": 2.594609790842351,
+ "aspectRatio": 0.38541440933796284,
+ "overturnAreaOverImpactHeightSquared": 0.34884507447874713,
+ "overturnAngle": 30.039337907571515,
+ "summaryAspectRatio": 0.38541440933796284,
+ "summaryOverturnAngle": 30.039337907571515,
+ "meadBlackVortexRatio": 1.7589509379509378,
+ "vortexRatioOverMeadBlack": 0.4750893472133457,
+ "field": {
+  "aspectRatio": 0.38,
+  "overturnAreaOverImpactHeightSquared": 0.31,
+  "source": "Feddersen et al. (2023), zero wind"
+ }
+}

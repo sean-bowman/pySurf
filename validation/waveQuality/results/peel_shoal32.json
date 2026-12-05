@@ -1,0 +1,414 @@
+{
+ "run": "temp/surfRanchFull/surfRanchFull.py, frames on D:/pySurfRuns/surfRanch32",
+ "particlesPerDepth": 32,
+ "contourAngle": 25.0,
+ "stations": [
+  0.5,
+  1.0,
+  1.5,
+  2.0,
+  2.5,
+  3.0,
+  3.5
+ ],
+ "breakingTimes": [
+  6.489268379637158,
+  6.526383792860105,
+  6.585367230532516,
+  6.633152525281594,
+  6.689133345698608,
+  6.733944451924232,
+  6.765618285298184
+ ],
+ "breakingCrestX": [
+  40.897341829504015,
+  41.037966829504015,
+  41.272341829504015,
+  41.444216829504015,
+  41.647341829504015,
+  41.819216829504015,
+  41.944216829504015
+ ],
+ "sections": [
+  {
+   "y": 0.5,
+   "frameTime": 6.490868071752583,
+   "crest": 0.7230614423751831,
+   "troughAhead": 0.011364281177520752,
+   "crestX": 40.944216829504015,
+   "crestSlope": 0.007231778625285178,
+   "measuredCrestSpeed": 3.604782064067137,
+   "impliedCrestSpeed": 3.770812098080273
+  },
+  {
+   "y": 1.0,
+   "frameTime": 6.522687213316414,
+   "crest": 0.7235535383224487,
+   "troughAhead": 0.00967174768447876,
+   "crestX": 41.053591829504015,
+   "crestSlope": -0.010862200251608065,
+   "measuredCrestSpeed": 3.5859643960538854,
+   "impliedCrestSpeed": 3.9562038918925677
+  },
+  {
+   "y": 1.5,
+   "frameTime": 6.586418771167541,
+   "crest": 0.7190978527069092,
+   "troughAhead": 0.0012151598930358887,
+   "crestX": 41.319216829504015,
+   "crestSlope": 0.0020933064916928866,
+   "measuredCrestSpeed": 3.656609748177358,
+   "impliedCrestSpeed": 3.774389657998324
+  },
+  {
+   "y": 2.0,
+   "frameTime": 6.634200982859097,
+   "crest": 0.7142213582992554,
+   "troughAhead": 0.0012195706367492676,
+   "crestX": 41.491091829504015,
+   "crestSlope": 0.02732814194997803,
+   "measuredCrestSpeed": 3.553753697704568,
+   "impliedCrestSpeed": 3.343238321505293
+  },
+  {
+   "y": 2.5,
+   "frameTime": 6.690177568303048,
+   "crest": 0.711308479309082,
+   "troughAhead": 0.009769201278686523,
+   "crestX": 41.694216829504015,
+   "crestSlope": 0.01629687638288349,
+   "measuredCrestSpeed": 3.6051080924356347,
+   "impliedCrestSpeed": 3.545214674871462
+  },
+  {
+   "y": 3.0,
+   "frameTime": 6.730303905391662,
+   "crest": 0.7091740369796753,
+   "troughAhead": 0.004293262958526611,
+   "crestX": 41.866091829504015,
+   "crestSlope": 0.08601072940622406,
+   "measuredCrestSpeed": 3.5697794475017317,
+   "impliedCrestSpeed": 2.7220475262311457
+  },
+  {
+   "y": 3.5,
+   "frameTime": 6.7619886404015785,
+   "crest": 0.6949658393859863,
+   "troughAhead": 0.0015669465065002441,
+   "crestX": 41.991091829504015,
+   "crestSlope": 0.16651383300465572,
+   "measuredCrestSpeed": 3.581064905705553,
+   "impliedCrestSpeed": 1.666105896145653
+  }
+ ],
+ "peel": {
+  "direction": 1,
+  "rideLength": 3.1841110737089187,
+  "rideDuration": 0.2763499056610259,
+  "rideSections": [
+   0.5,
+   1.0,
+   1.5,
+   2.0,
+   2.5,
+   3.0,
+   3.5
+  ],
+  "angle": 17.231792262948,
+  "downlineVelocity": 11.406216815188037,
+  "peelRate": 10.87837068292337,
+  "crestSpeed": 3.2540017238178174,
+  "breakingHeight": 0.7080403396061489,
+  "shoulderWidth": 1.978077498999747,
+  "points": [
+   {
+    "y": 0.5,
+    "time": 6.489268379637158,
+    "x": 40.897341829504015,
+    "breakingHeight": 0.7116971611976624,
+    "angle": 20.141702049072975,
+    "downlineVelocity": 10.95074060218115,
+    "peelRate": 10.28103573854455,
+    "crestSpeed": 3.770812098080273,
+    "angleError": 2.718882223997684,
+    "downlineError": 1.2555371656256584,
+    "shoulderWidth": 3.4880945102729624,
+    "shoulderBounded": false
+   },
+   {
+    "y": 1.0,
+    "time": 6.526383792860105,
+    "x": 41.037966829504015,
+    "breakingHeight": 0.71388179063797,
+    "angle": 21.17837897515023,
+    "downlineVelocity": 10.95074060218115,
+    "peelRate": 10.211129736813302,
+    "crestSpeed": 3.9562038918925677,
+    "angleError": 2.718882223997684,
+    "downlineError": 1.2555371656256584,
+    "shoulderWidth": 2.9818005836854855,
+    "shoulderBounded": false
+   },
+   {
+    "y": 1.5,
+    "time": 6.585367230532516,
+    "x": 41.272341829504015,
+    "breakingHeight": 0.7178826928138733,
+    "angle": 21.98951089173668,
+    "downlineVelocity": 10.08017687727681,
+    "peelRate": 9.346868383944503,
+    "crestSpeed": 3.774389657998324,
+    "angleError": 1.774604323905836,
+    "downlineError": 0.5246926285056137,
+    "shoulderWidth": 2.482411398702383,
+    "shoulderBounded": false
+   },
+   {
+    "y": 2.0,
+    "time": 6.633152525281594,
+    "x": 41.444216829504015,
+    "breakingHeight": 0.7130017876625061,
+    "angle": 18.990647640241338,
+    "downlineVelocity": 10.273805786767621,
+    "peelRate": 9.714620057924979,
+    "crestSpeed": 3.343238321505293,
+    "angleError": 0.9062940746657534,
+    "downlineError": 0.4105131391416789,
+    "shoulderWidth": 1.986591091017153,
+    "shoulderBounded": false
+   },
+   {
+    "y": 2.5,
+    "time": 6.689133345698608,
+    "x": 41.647341829504015,
+    "breakingHeight": 0.7015392780303955,
+    "angle": 19.62238563406115,
+    "downlineVelocity": 10.556901924912939,
+    "peelRate": 9.943823769622355,
+    "crestSpeed": 3.545214674871462,
+    "angleError": 0.9062940746659628,
+    "downlineError": 0.592086134855849,
+    "shoulderWidth": 1.4686128560115834,
+    "shoulderBounded": false
+   },
+   {
+    "y": 3.0,
+    "time": 6.733944451924232,
+    "x": 41.819216829504015,
+    "breakingHeight": 0.7048807740211487,
+    "angle": 11.618884734361595,
+    "downlineVelocity": 13.515575956498292,
+    "peelRate": 13.238627221159058,
+    "crestSpeed": 2.7220475262311457,
+    "angleError": 1.42501881877004,
+    "downlineError": 1.2299666323371117,
+    "shoulderWidth": 0.9666600651820517,
+    "shoulderBounded": false
+   },
+   {
+    "y": 3.5,
+    "time": 6.765618285298184,
+    "x": 41.944216829504015,
+    "breakingHeight": 0.6933988928794861,
+    "angle": 7.081035916012037,
+    "downlineVelocity": 13.515575956498292,
+    "peelRate": 13.412489872454831,
+    "crestSpeed": 1.666105896145653,
+    "angleError": 1.42501881877004,
+    "downlineError": 1.2299666323371117,
+    "shoulderWidth": 0.47237198812660847,
+    "shoulderBounded": false
+   }
+  ]
+ },
+ "peelOnStraightCrest": {
+  "direction": 1,
+  "rideLength": 3.1841110737089187,
+  "rideDuration": 0.2763499056610259,
+  "rideSections": [
+   0.5,
+   1.0,
+   1.5,
+   2.0,
+   2.5,
+   3.0,
+   3.5
+  ],
+  "angle": 19.629043562396692,
+  "downlineVelocity": 11.406216815188037,
+  "peelRate": 10.751953049291833,
+  "crestSpeed": 3.78446285904284,
+  "breakingHeight": 0.7080403396061489,
+  "shoulderWidth": NaN,
+  "points": [
+   {
+    "y": 0.5,
+    "time": 6.489268379637158,
+    "x": 40.897341829504015,
+    "breakingHeight": 0.7116971611976624,
+    "angle": 20.556045219583172,
+    "downlineVelocity": 10.95074060218115,
+    "peelRate": 10.25349794181224,
+    "crestSpeed": 3.8450617281795303,
+    "angleError": 2.718882223997684,
+    "downlineError": 1.2555371656256584,
+    "shoulderWidth": NaN,
+    "shoulderBounded": true
+   },
+   {
+    "y": 1.0,
+    "time": 6.526383792860105,
+    "x": 41.037966829504015,
+    "breakingHeight": 0.71388179063797,
+    "angle": 20.556045219583172,
+    "downlineVelocity": 10.95074060218115,
+    "peelRate": 10.25349794181224,
+    "crestSpeed": 3.8450617281795303,
+    "angleError": 2.718882223997684,
+    "downlineError": 1.2555371656256584,
+    "shoulderWidth": NaN,
+    "shoulderBounded": true
+   },
+   {
+    "y": 1.5,
+    "time": 6.585367230532516,
+    "x": 41.272341829504015,
+    "breakingHeight": 0.7178826928138733,
+    "angle": 22.1094483437523,
+    "downlineVelocity": 10.08017687727681,
+    "peelRate": 9.33894696827805,
+    "crestSpeed": 3.7939472058630774,
+    "angleError": 1.774604323905836,
+    "downlineError": 0.5246926285056137,
+    "shoulderWidth": NaN,
+    "shoulderBounded": true
+   },
+   {
+    "y": 2.0,
+    "time": 6.633152525281594,
+    "x": 41.444216829504015,
+    "breakingHeight": 0.7130017876625061,
+    "angle": 20.556045219583552,
+    "downlineVelocity": 10.273805786767621,
+    "peelRate": 9.619664122828212,
+    "crestSpeed": 3.607374046060596,
+    "angleError": 0.9062940746657534,
+    "downlineError": 0.4105131391416789,
+    "shoulderWidth": NaN,
+    "shoulderBounded": true
+   },
+   {
+    "y": 2.5,
+    "time": 6.689133345698608,
+    "x": 41.647341829504015,
+    "breakingHeight": 0.7015392780303955,
+    "angle": 20.55604521958336,
+    "downlineVelocity": 10.556901924912939,
+    "peelRate": 9.884735297030801,
+    "crestSpeed": 3.70677573638653,
+    "angleError": 0.9062940746659628,
+    "downlineError": 0.592086134855849,
+    "shoulderWidth": NaN,
+    "shoulderBounded": true
+   },
+   {
+    "y": 3.0,
+    "time": 6.733944451924232,
+    "x": 41.819216829504015,
+    "breakingHeight": 0.7048807740211487,
+    "angle": 16.534837857345632,
+    "downlineVelocity": 13.515575956498292,
+    "peelRate": 12.956664536640645,
+    "crestSpeed": 3.8465097843153093,
+    "angleError": 1.42501881877004,
+    "downlineError": 1.2299666323371117,
+    "shoulderWidth": NaN,
+    "shoulderBounded": true
+   },
+   {
+    "y": 3.5,
+    "time": 6.765618285298184,
+    "x": 41.944216829504015,
+    "breakingHeight": 0.6933988928794861,
+    "angle": 16.534837857345632,
+    "downlineVelocity": 13.515575956498292,
+    "peelRate": 12.956664536640645,
+    "crestSpeed": 3.8465097843153093,
+    "angleError": 1.42501881877004,
+    "downlineError": 1.2299666323371117,
+    "shoulderWidth": NaN,
+    "shoulderBounded": true
+   }
+  ]
+ },
+ "overturns": [
+  {
+   "y": 0.5,
+   "vortexRatio": 3.7316109672341566,
+   "aspectRatio": 0.26798077526854114,
+   "overturnAreaOverImpactHeightSquared": 0.40759436373340024,
+   "overturnAngle": 36.62355203377864,
+   "impactHeightOverDepth": 0.553323691880893
+  },
+  {
+   "y": 1.0,
+   "vortexRatio": 3.868570301474893,
+   "aspectRatio": 0.2584934283393402,
+   "overturnAreaOverImpactHeightSquared": 0.3663657734252584,
+   "overturnAngle": 31.511892272922594,
+   "impactHeightOverDepth": 0.5569650766995009
+  },
+  {
+   "y": 1.5,
+   "vortexRatio": 3.6286220294203053,
+   "aspectRatio": 0.2755867080925362,
+   "overturnAreaOverImpactHeightSquared": 0.3729230289117779,
+   "overturnAngle": 32.70289662793619,
+   "impactHeightOverDepth": 0.5565350524188613
+  },
+  {
+   "y": 2.0,
+   "vortexRatio": 4.015490689404506,
+   "aspectRatio": 0.24903556684582906,
+   "overturnAreaOverImpactHeightSquared": 0.3925400543928656,
+   "overturnAngle": 36.131394846313064,
+   "impactHeightOverDepth": 0.553066297914746
+  },
+  {
+   "y": 2.5,
+   "vortexRatio": 4.032250569170349,
+   "aspectRatio": 0.24800046099460377,
+   "overturnAreaOverImpactHeightSquared": 0.3834941662777657,
+   "overturnAngle": 35.23627073788192,
+   "impactHeightOverDepth": 0.548321156847742
+  },
+  {
+   "y": 3.0,
+   "vortexRatio": 4.138834018876244,
+   "aspectRatio": 0.24161394137557496,
+   "overturnAreaOverImpactHeightSquared": 0.369142996181133,
+   "overturnAngle": 32.05034477250459,
+   "impactHeightOverDepth": 0.5471004270618574
+  },
+  {
+   "y": 3.5,
+   "vortexRatio": 3.831214162431065,
+   "aspectRatio": 0.26101386077709066,
+   "overturnAreaOverImpactHeightSquared": 0.4082109432377517,
+   "overturnAngle": 31.893340425779094,
+   "impactHeightOverDepth": 0.5325252290001288
+  }
+ ],
+ "overturnMeans": {
+  "vortexRatio": 3.892370391144503,
+  "aspectRatio": 0.25738924881335945,
+  "overturnAreaOverImpactHeightSquared": 0.38575304659427895,
+  "overturnAngle": 33.735670245302295
+ },
+ "field": {
+  "aspectRatio": 0.38,
+  "overturnAreaOverImpactHeightSquared": 0.31,
+  "source": "Feddersen et al. (2023), zero wind"
+ },
+ "meadBlackVortexRatio": 1.7589509379509378
+}
