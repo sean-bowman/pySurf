@@ -1,0 +1,194 @@
+{
+ "perDepth": 128,
+ "continuityCorrection": false,
+ "periods": 12.000014788224279,
+ "steps": 133107,
+ "fluidParticles": 348699,
+ "wallTime": 7628.5447106999345,
+ "largestRoughness": 0.00036746879597053533,
+ "waterInOrder": true,
+ "wavesRead": 4,
+ "readings": {
+  "incidentHeight": {
+   "model": 0.06853754382037767,
+   "flume": 0.0684,
+   "error": 0.0020108745669249473,
+   "bound": 0.05,
+   "passes": true
+  },
+  "breakerDepthIndex": {
+   "model": 1.0860711317677576,
+   "flume": 0.85,
+   "error": 0.2777307432561855,
+   "bound": 0.2,
+   "passes": false
+  },
+  "breakerHeightIndex": {
+   "model": 1.4191372684133463,
+   "flume": 1.124,
+   "error": 0.26257764093714075,
+   "bound": 0.2,
+   "passes": false
+  },
+  "reflectionCoefficient": {
+   "model": 0.15727542373922823,
+   "flume": 0.176,
+   "error": -0.1063896378452941,
+   "bound": null,
+   "passes": null
+  },
+  "transmissionCoefficient": {
+   "model": 0.7939079317824573,
+   "flume": 0.716,
+   "error": 0.10880996059002435,
+   "bound": null,
+   "passes": null
+  },
+  "cavityRatio": {
+   "model": 5.2362175097928265,
+   "flume": 1.82,
+   "error": 1.8770425877982562,
+   "bound": null,
+   "passes": null
+  },
+  "cavityAreaOverBreakingHeightSquared": {
+   "model": 0.17729481967199434,
+   "flume": 0.16,
+   "error": 0.10809262294996458,
+   "bound": null,
+   "passes": null
+  }
+ },
+ "passes": false,
+ "waves": [
+  {
+   "time": 6.120087426415591,
+   "landed": true,
+   "crestX": -0.18359375,
+   "faceX": -0.12770453158076478,
+   "crestHeight": 0.1223027599571056,
+   "troughHeight": -0.02306574583053589,
+   "breakingHeight": 0.1453685057876415,
+   "breakingDepth": 0.12991331030093356,
+   "breakerDepthIndex": 1.1189654505062432,
+   "breakerHeightIndex": 1.3477874708787951,
+   "landingTime": 6.197561464773453,
+   "cavityRatio": 4.522589889840228,
+   "impactX": 0.1135781351316627,
+   "cavityAreaOverBreakingHeightSquared": 0.1474960687955063,
+   "enclosedAreaOverBreakingHeightSquared": 0.13475393309150546
+  },
+  {
+   "time": 7.035030330119918,
+   "landed": false,
+   "crestX": -0.3828125,
+   "faceX": -0.31718262380719864,
+   "crestHeight": 0.11896784107243907,
+   "troughHeight": -0.05527603626251221,
+   "breakingHeight": 0.17424387733495128,
+   "breakingDepth": 0.14886111952357695,
+   "breakerDepthIndex": 1.1705130116756521,
+   "breakerHeightIndex": 1.6155061474763694
+  },
+  {
+   "time": 8.060087294309822,
+   "landed": true,
+   "crestX": -0.2734375,
+   "faceX": -0.2503041389591907,
+   "crestHeight": 0.11706327456158472,
+   "troughHeight": -0.04465705156326294,
+   "breakingHeight": 0.16172032612484766,
+   "breakingDepth": 0.1421732710387762,
+   "breakerDepthIndex": 1.1374875526408914,
+   "breakerHeightIndex": 1.4993937521509053,
+   "landingTime": 8.162512823831715,
+   "cavityRatio": 3.4925691545113673,
+   "impactX": 0.043916385287896986,
+   "cavityAreaOverBreakingHeightSquared": 0.10655225859568362,
+   "enclosedAreaOverBreakingHeightSquared": 0.09997916263100122
+  },
+  {
+   "time": 9.050012378838149,
+   "landed": true,
+   "crestX": -0.3046875,
+   "faceX": -0.2773589632913893,
+   "crestHeight": 0.10615230696591027,
+   "troughHeight": -0.05446016788482666,
+   "breakingHeight": 0.16061247485073693,
+   "breakingDepth": 0.14487875347199597,
+   "breakerDepthIndex": 1.1085992321281406,
+   "breakerHeightIndex": 1.4891222833843158,
+   "landingTime": 9.147552258690974,
+   "cavityRatio": 9.46569300146685,
+   "impactX": 0.07487289114637719,
+   "cavityAreaOverBreakingHeightSquared": 0.20349784175920035,
+   "enclosedAreaOverBreakingHeightSquared": 0.15113523530322406
+  },
+  {
+   "time": 10.040011068077954,
+   "landed": false,
+   "crestX": -0.33203125,
+   "faceX": -0.2989689423243522,
+   "crestHeight": 0.09886312762557181,
+   "troughHeight": -0.05481398105621338,
+   "breakingHeight": 0.1536771086817852,
+   "breakingDepth": 0.14703975137529235,
+   "breakerDepthIndex": 1.0451398839049462,
+   "breakerHeightIndex": 1.4248208751953593
+  },
+  {
+   "time": 11.035067775936847,
+   "landed": true,
+   "crestX": -0.3359375,
+   "faceX": -0.30477946235979836,
+   "crestHeight": 0.08973863276273986,
+   "troughHeight": -0.05481642484664917,
+   "breakingHeight": 0.14455505760938903,
+   "breakingDepth": 0.14762080337883687,
+   "breakerDepthIndex": 0.9792322917957554,
+   "breakerHeightIndex": 1.3402455672393685,
+   "landingTime": 11.137559687476507,
+   "cavityRatio": 3.464017993352861,
+   "impactX": 0.04020602881341162,
+   "cavityAreaOverBreakingHeightSquared": 0.2516331095375871,
+   "enclosedAreaOverBreakingHeightSquared": 0.2355573768243063
+  }
+ ],
+ "wavesOnTwoSpacings": [
+  {
+   "time": 5.4300914527033495,
+   "breakerDepthIndex": 0.293896628406088,
+   "breakerHeightIndex": 0.3191989871430358
+  },
+  {
+   "time": 6.100089000736922,
+   "breakerDepthIndex": 1.1626713959519284,
+   "breakerHeightIndex": 1.4366693186249584
+  },
+  {
+   "time": 7.030066456782412,
+   "breakerDepthIndex": 1.1746558992999634,
+   "breakerHeightIndex": 1.6376895160197356
+  },
+  {
+   "time": 8.05007684792274,
+   "breakerDepthIndex": 1.0952962690114068,
+   "breakerHeightIndex": 1.472584915289816
+  },
+  {
+   "time": 9.040030878168153,
+   "breakerDepthIndex": 1.090568192542125,
+   "breakerHeightIndex": 1.4928057995752895
+  },
+  {
+   "time": 10.035015501273664,
+   "breakerDepthIndex": 1.031344018715459,
+   "breakerHeightIndex": 1.4178729417716556
+  },
+  {
+   "time": 11.03007581231824,
+   "breakerDepthIndex": 0.9706186075944717,
+   "breakerHeightIndex": 1.3410812066797595
+  }
+ ]
+}

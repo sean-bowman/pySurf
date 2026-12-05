@@ -1,0 +1,14 @@
+{
+ "source": "Blenkinsopp, C. E. and Chaplin, J. R. (2008). The effect of relative crest submergence on wave breaking over submerged slopes. Coastal Engineering 55, 967-974, doi 10.1016/j.coastaleng.2008.03.004.",
+ "facility": "Wave flume at the University of Southampton, 17 m long; regular waves from an absorbing flap over a submerged reef 0.618 m high with a 1:10 face and a vertical back, its toe 3.8 m from the wave maker.",
+ "case": "0.6 Hz waves of H0 = 75.5 mm in deep water (H0/L0 = 0.0174), 0.700 m of water, 82 mm over the reef crest: the water level of their breaker index tests.",
+ "digitization": "Incident height from hc/Hi and transmission from figure 10, reflection from figure 11, cavity length over width from figure 6, cavity area from figure 7: the 0.0174 series (blue diamonds), its fifth of nine water levels, from a 400 dpi render, the frame setting the axes. A marker centroid is good to about 2 pixels: 0.2 mm in Hi, 0.002 in Kt, 0.001 in Kr, 0.006 in lc/wc.",
+ "breakerIndices": "Hb/hb from their section 3.1.1, constant over 48 cases; Hb/H0 from their equation 3, 0.5 (H0/L0)^-0.2. Hb runs from the trough ahead to the crest where part of the face is first vertical; hb is the still water depth under the vertical face.",
+ "incidentHeight": 0.0684,
+ "reflectionCoefficient": 0.176,
+ "transmissionCoefficient": 0.716,
+ "cavityRatio": 1.82,
+ "cavityAreaOverBreakingHeightSquared": 0.16,
+ "breakerDepthIndex": 0.85,
+ "breakerHeightIndex": 1.124
+}

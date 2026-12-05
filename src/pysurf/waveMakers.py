@@ -104,8 +104,15 @@ piston's varies by 142 percent, and the free harmonic falls from 0.0127 to 0.000
 the sinusoidal piston's harmonics is 41.8 d, against 46.0 d by linear dispersion and 42.7 d with the
 wave's own height in its wavenumber.
 
+The absorbing piston's incident height is validated against Blenkinsopp and Chaplin's (2008) flume
+(validation/waveMaker/reefTrain.py, 2026-12-05): 0.6 Hz waves of 75.5 mm in deep water, in 0.700 m of
+water ahead of a 1:10 reef face that sends back about a sixth of each wave (kd = 1.21). Aimed at 68.9 mm
+by linear shoaling, the piston makes 68.5 mm at 128 particles per depth and 68.4 mm at 256 over the last
+four of 12 periods, against the flume's 68.4 mm (bound 5 percent). The same check's waves break 30 to 37
+percent higher than the flume's breaker indices; the README records that failure with the breaking model.
+
 Not validated: the flap's absorption, absorption and damping in 3D, the wave a paddle makes at kd above
-1, irregular second-order generation, and an SPH train that breaks (roadmap item 18, check 9).
+1 apart from that one incident height, and irregular second-order generation.
 
 Sean Bowman [10/11/2026]
 

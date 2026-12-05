@@ -317,6 +317,11 @@ The water starts in columns half a spacing clear of the bed (`bedFitted`). On a 
 | Wave leaving an absorbing piston over its target, closed resonant tank, $kd = 0.5$, 32 particles per depth | Linear theory | 0.983 | 0.916 over the last 4 of 18 periods, 0.981 before the water breaks up; a paddle that only follows its signal sends out 4.1 | -7% | Pass (10% of target) |
 | Wave reflected by a damping zone 1.5 wavelengths long, $kd = 0.5$ and 1.0, 32 particles per depth | Linear theory | 0.01% | 0.18%, 0.15% | | Pass (10%) |
 | Second harmonic a piston leaves with Madsen's stroke, $kd = 0.5$, $H/d = 0.15$, 2 to 6 wavelengths away, 32 particles per depth | Exact steady wave | Constant, 0.0176 $d$ | 0.0181 $d$, varying by 9%; 142% without the stroke | | Pass (20%) |
+| Incident height of a regular train ahead of a reef, 0.6 Hz, $H_0$ = 75.5 mm, 0.700 m of water, $kd$ = 1.21, absorbing piston, 256 particles per depth | Blenkinsopp and Chaplin (2008), flume | 68.4 mm | 68.4 mm | -0.0% | Pass (5%) |
+| Breaker depth index $H_b/h_b$ of the same train on the reef's 1:10 face, 82 mm over the crest, last five waves of 12 periods, 256 particles per depth | Blenkinsopp and Chaplin (2008), flume video | 0.85 | 1.103 | +29.7% | Fail (20%) |
+| Breaker height index $H_b/H_0$, the same | Blenkinsopp and Chaplin (2008), their eq. 3 | 1.124 | 1.540 | +37.0% | Fail (20%) |
+| The two indices at 128 particles per depth, with and without the continuity correction | Blenkinsopp and Chaplin (2008) | 0.85, 1.124 | 1.116 and 1.504; 1.086 and 1.419 | +31%, +34%; +28%, +26% | Fail |
+| Reflection, transmission, cavity length over width and cavity area over $H_b^2$, the same train, 256 particles per depth | Blenkinsopp and Chaplin (2008), figs. 6, 7, 10, 11 | 0.176, 0.716, 1.82, 0.160 | 0.143, 0.651, 4.96, 0.134 | -19%, -9%, +172%, -16% | Reported, not judged |
 | Standing wave of $H/d = 0.1$ at $kd = 0.5$ for 18 periods, the same scheme | Linear theory | Stands | Overturns after 10 periods; without the continuity correction it stands, 8.5% lower by 17 | | Fail |
 
 The breaking point converges with resolution: the breaking depth converges at first order, and Richardson extrapolation of the three resolutions gives $h_b/d = 0.355$, 3.0% from Grilli's. At 32 particles per depth the wave breaks too far up the slope. The overturn passes all five of the DNS criteria at 128 particles per depth, but its area does not converge monotonically (0.495, 0.308 and 0.341 $H_I^2$ at 32, 64 and 128, against 0.352), so the pass holds at 128 and is not a converged result.
@@ -328,6 +333,8 @@ After the wave breaks, the model dissipates too little, and the shortfall grows 
 The figure above is the fringing reef Quiroga and Cheung (2013) ran in Oregon State University's Large Wave Flume: 2.66 m deep, a 1:12 face, and a flat 0.30 m deep closed by a wall. At 128 particles per depth the bore 10.6 m past the reef edge stands 24.5 to 29.3% above the flume's. That holds in three runs whose changes leave the physics alone (the time step 10% shorter, the crest started half a spacing further on), clear of their spread, and every 128 run stands above every 64 run. Two of the model's simplifications raise the bore as well, the free-slip bed and the missing air, but a Manning estimate puts the bed's part near 10%. At the next two gauges the three runs straddle the 10% band, so those gauges cannot separate the model from the flume. Bore heights, runup and the splash are therefore unvalidated, and probably high.
 
 DualSPHysics's settings do not close the gap. Carried into pySurf (c0 = 20 $\sqrt{gd}$, negative pressure allowed, no viscosity limiter, the viscosity applied against the bed at rest, h = 1.5 spacings), they reproduce DualSPHysics's loose particles and slower front over the reef flat, though not its lower bore. On Mostert and Deike's beach they lose 0.545 and 0.607 of the energy in active breaking at 64 and 32 particles per depth, 76% and 96% too much, and drain about 1% of the wave's energy per depth it travels before it breaks. Settings chosen between the two sets to land on Mostert and Deike's share would be calibration, not validation.
+
+A regular train breaking over Blenkinsopp and Chaplin's (2008) reef (`validation/waveMaker/reefTrain.py`) also breaks higher than its flume. The absorbing piston sends in the flume's incident height to within 0.2%, and the water stays in order through 12 periods with the continuity correction on. The waves turn vertical 0.26 to 0.42 $d$ seaward of the crest, over 6% more water than the flume's two indices give, but stand 30 to 37% taller. Their crests rise 0.10 to 0.13 $d$ above still water, about the flume's whole $H_b$ of 0.121 $d$; the troughs ahead, 0.047 to 0.056 $d$ below still water, make the excess. The paper has no gauge over the reef to say which the flume shared. 128 and 256 particles per depth agree within the wave-to-wave scatter, and so does the run without the continuity correction, so neither resolution nor the correction explains the gap. Reading the face's slope over two spacings instead of six moves the indices only to +21% and +32%. Blenkinsopp and Chaplin's own indices sit below most of the plane-slope data they plot (about 1.0 to 1.3 for $H_b/h_b$ and 1.1 to 1.8 for $H_b/H_0$ at their steepness), and `ReefOverturn`'s boundary element breaking read $H_b/h_b$ of 0.99 to 1.26 on the same flume. The model lies inside that spread, a cross-check, not validation. The breaking point on steep reef faces therefore stays unvalidated, and probably high. The 256 run, 1.39 million fluid particles, took 12.3 hours for 12 periods on an RTX 2070 Super.
 
 The animations in `examples/breakingWave/`:
 
@@ -574,7 +581,7 @@ repo_root/
 ├── validation/overturning/          The boundary element model's runs outside the suite: the smoothing diagnostic and the steep reef face
 ├── validation/rendering/            Where the whitewater starts on the Surf Ranch run, against the breaking tracker
 ├── validation/steadyWaves/          The steady waves' Bernoulli peaks against Maklakov's at five depths
-├── validation/waveMaker/            The absorbing paddle, the damping zone and the second harmonic in a tank, and the long-lived standing wave the first exposed
+├── validation/waveMaker/            The absorbing paddle, the damping zone and the second harmonic in a tank, the long-lived standing wave the first exposed, and a train breaking over Blenkinsopp and Chaplin's reef
 │
 └── src/
     └── pysurf/
@@ -688,14 +695,14 @@ The δ-SPH validation runs in the tables above (Grilli's breaking point, the Sur
 - [ ] Saved frames drawn as a reconstructed water surface instead of particle discs
 - [X] Fins on the generated board, calibrated to the reference thruster's, with the board's mass properties and the surface points and signed distance a coupling needs
 - [X] Wave inputs for generators: steady waves of any height in any depth, spectra and directional seas, groups with their bound long waves, surf pool firing programs, and measured buoy seas
+- [X] Periodic waves from an absorbing paddle in the SPH tank, with a damping zone and Madsen's second-order stroke, breaking over Blenkinsopp and Chaplin's (2008) reef (`waveMakers.Paddle`, `DampingZone`)
 - [ ] Replacement values for the `flat` and `medium` rocker presets, which put the deck below the bottom
 - [ ] The board riding the SPH wave: its motion from the water's forces, the water feeling the board
 - [ ] SGN breaking that dissipates as a plunging breaker does on a steep reef, bringing the reef train's reflection and transmission to the flume's
 - [ ] Validate the shape of the splash-up against laboratory profiles of a breaking solitary wave
-- [ ] A breaking-height reference firmer than the video on Quiroga and Cheung's (2013) steep reef face, where both models fail high against the video but the boundary element model agrees with the flume's gauges; the thesis's gauge figures for the 0, 0.2 and 0.3 m flats
+- [ ] A breaking-height reference on steep reef faces firmer than flume video. On Quiroga and Cheung's (2013) reef both models fail high against the video but the boundary element model agrees with the flume's gauges; the thesis's gauge figures for the 0, 0.2 and 0.3 m flats. On Blenkinsopp and Chaplin's (2008) reef the SPH train breaks 30 to 37% high against indices that sit below most plane-slope data; the SPH wave just before breaking, handed to the boundary element model and read by the same tracker, would separate the reading from the solver
 - [ ] Bed friction in the swash, so the runup of a breaking wave can be checked against Synolakis's (1987) measured breaking runup
 - [ ] Validate the peeling breaker against a 3D simulation or a laboratory peel, and replace strip theory's spanwise velocity, which overstates the 3D ridge's by 70%
-- [ ] Extend the breaking wave to periodic waves from the piston wave maker
 
 ---
 
