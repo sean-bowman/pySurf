@@ -1,0 +1,26 @@
+{
+ "none": {
+  "runupOverDepth": 0.08738301759650033,
+  "broke": false,
+  "error": -0.01787919299442342
+ },
+ "smooth": {
+  "runupOverDepth": 0.07629871993565444,
+  "broke": false,
+  "error": -0.14245854105525269
+ },
+ "heightOverDepth": 0.019,
+ "depth": 0.3,
+ "law": 0.08897379728968939,
+ "measuredRuns": [
+  0.078,
+  0.076
+ ],
+ "smoothAgainstRuns": [
+  -0.021811282876225024,
+  0.003930525469137525
+ ],
+ "bound": 0.1,
+ "passes": true,
+ "criterion": "smooth bed within 10 percent of each measured run at H/d = 0.019 (revised 2026-12-05 from the inviscid law, which the runs stand 12 and 15 percent under)"
+}

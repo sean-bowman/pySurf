@@ -27,8 +27,10 @@ default case runs in about a minute, against 40 minutes for the SPH model.
 The geometry follows `BreakingWave`, scaled with the depth: the crest starts where the seaward wall
 sees 1 percent of the wave height, the slope begins as far again past the crest, and the beach runs
 on above still water far enough to hold the runup. The exact SGN wave is wider than the first-order
-one, so the same rule puts the toe 14 percent further out. The model has no viscosity and is
-Froude-similar.
+one, so the same rule puts the toe 14 percent further out. Without bed friction (the default) the
+model has no viscosity and is Froude-similar. With it (`bedFriction = 'smooth'` for a hydraulically
+smooth bed, or `'manning'` with a coefficient) the bed slows the swash, and a run holds only at its
+own depth in meters.
 
 ----------------------------------------------------------------------
                             Validation status
@@ -45,17 +47,35 @@ with the published 30 degree breaking angle and no tuning:
 The result is converged in resolution (Hb/d 0.452, 0.454, 0.455 at 25, 50 and 100 cells per depth).
 The criterion is the sensitivity: Grilli's breaking point is where the face turns vertical, which a
 single-valued surface cannot reach, and a 25 or 35 degree angle moves hb/d to 0.390 or 0.321, about
-10 percent either way. The non-breaking runup of H/d = 0.019 on a 1:19.85 slope is R/d = 0.0874
-against Synolakis' (1987) 0.0890, -1.8 percent.
+10 percent either way.
+
+Runup on Synolakis' (1987) 1:19.85 beach, smooth anodized aluminium, against his table 1
+(validation/runup/breakingRunup.py, 50 cells per depth, each run at its own depth):
+
+    quantity                                    smooth bed      bound       verdict
+    breaking runup, mean over 43 runs           +6.6 %          10 %        passes
+    breaking runup, worst run                   +17.4 %         20 %        passes
+    R/d at 50 against 100 cells per depth       +0.09 %         3 %         passes
+    non-breaking, H/d 0.019, d 0.30 m           -2.2, +0.4 %    10 %        passes
+        (against his two runs there, 0.078 and 0.076)
+
+The breaking error grows with height: +2 percent on average below H/d = 0.2, +14 percent above
+0.5. Without friction the same breaking runs stand +93 percent high on average, and the
+non-breaking run at H/d = 0.019 gives R/d = 0.0874: -1.8 percent from his inviscid law (0.0890)
+but +12 and +15 percent above his measured runs, which stand under the law by about what the bed
+takes. Manning's law with n = 0.010 (glass, Chow 1959) gives +0.9 percent; it is reported, not
+judged, since no n is published for the flume's aluminium.
 
 The solver is verified against closed forms in tests/testSgnSolver.py: lake at rest, Ritter's dam
-break, the SGN standing-wave frequency, and the exact solitary wave, which keeps its height and
-speed to 1e-4 at 40 cells per depth with second-order convergence.
+break, the SGN standing-wave frequency, the exact solitary wave, which keeps its height and speed
+to 1e-4 at 40 cells per depth with second-order convergence, and a uniform sheet slowing under
+each friction law.
 
-Not validated: the bore after breaking and the runup of a breaking wave. The shallow-water bore
-carries mass and momentum correctly and dissipates energy as a shock, but the runup tongue has no
-bed friction; it climbs as a sheet millimeters thick and still moving fast when the run ends, so
-the maximum runup the summary reports for a breaking wave is not a measurement.
+Not validated: the bore after breaking, and the runup of a breaking wave on any bed but Synolakis'
+smooth beach, or without friction. The shallow-water bore carries mass and momentum correctly and
+dissipates energy as a shock; without bed friction the runup tongue climbs as a sheet millimeters
+thick, still moving fast when the run ends, so the frictionless breaking runup is not a
+measurement.
 
 References:
 -----------
@@ -64,6 +84,7 @@ Grilli, S.T., Svendsen, I.A. & Subramanya, R. (1997) -- Breaking criterion and c
 Tissier, M., Bonneton, P., Marche, F., Chazel, F. & Lannes, D. (2012) -- A new approach to handle
     wave breaking in fully non-linear Boussinesq models, Coastal Engineering 67, 54-66.
 Synolakis, C.E. (1987) -- The runup of solitary waves, J. Fluid Mech. 185, 523-545.
+Chow, V.T. (1959) -- Open-Channel Hydraulics, McGraw-Hill, table 5-6.
 
 Sean Bowman [10/11/2026]
 
@@ -83,8 +104,8 @@ from scipy.integrate import trapezoid
 from pysurf import constants, figures, waveTheory
 from pysurf.bathymetry import Bathymetry
 from pysurf.errors import NumericalInstabilityError
-from pysurf.sgnSolver import SgnConfig, SgnSolver
-from pysurf.validation import applyRules, integerRule, numericRule
+from pysurf.sgnSolver import SgnConfig, SgnSolver, bedFrictionLaws
+from pysurf.validation import applyRules, choiceRule, integerRule, numericRule
 from pysurf.waveBreaking import SurfaceBreakingTracker
 
 # Inputs a surface breaking wave must satisfy before anything is built
@@ -96,6 +117,8 @@ inputRules = (
     numericRule('frameInterval',  'Frame interval',     units = 's', minimum = 0.0),
     numericRule('runupAllowance', 'Runup allowance',    minimum = 0.0),
     numericRule('breakingAngle',  'Breaking angle',     units = 'deg', minimum = 0.0, maximum = 90.0),
+    choiceRule('bedFriction',     'Bed friction',       choices = bedFrictionLaws),
+    numericRule('manningCoefficient', "Manning's n",    units = 's/m^(1/3)', minimum = 0.0, exclusiveMinimum = False),
 )
 
 @dataclass
@@ -150,13 +173,20 @@ class SurfaceBreakingWave:
         Simulated time to run [s]; None runs to 1.15 times the estimated arrival at the shoreline
     breakingAngle : float
         Front slope at which the wave starts breaking [deg]
+    bedFriction : str
+        The bed's stress on the water: 'none', 'manning' (with `manningCoefficient`) or 'smooth', a
+        hydrodynamically smooth bed in water's viscosity; see `pysurf.sgnSolver`. With friction
+        the model is no longer Froude-similar, so `depth` is the real depth in meters
+    manningCoefficient : float
+        Manning's n [s/m^(1/3)], for `bedFriction = 'manning'`
 
     '''
 
     # -- Constructor -- #
     def __init__(self, depth: float = 1.0, waveHeight: float = 0.3, beachSlope: float = 1.0 / 35.0,
                  cellsPerDepth: int = 50, frameInterval: float = 0.05, runupAllowance: float = 0.8,
-                 endTime: float | None = None, breakingAngle: float = 30.0) -> None:
+                 endTime: float | None = None, breakingAngle: float = 30.0, bedFriction: str = 'none',
+                 manningCoefficient: float = 0.0) -> None:
 
         self.depth = depth                          # [m]
         self.waveHeight = waveHeight                # [m]
@@ -166,6 +196,8 @@ class SurfaceBreakingWave:
         self.runupAllowance = runupAllowance
         self.endTime = endTime                      # [s]
         self.breakingAngle = breakingAngle          # [deg]
+        self.bedFriction = bedFriction
+        self.manningCoefficient = manningCoefficient    # [s/m^(1/3)]
 
         # Water shallower than this fraction of the depth is carried without dispersion
         self.dispersiveDepthRatio = 0.05
@@ -265,7 +297,8 @@ class SurfaceBreakingWave:
         # A broken solitary wave on a plane beach breaks on to the shoreline, as the broken waves
         # did on Tissier et al.'s plane beach, so the bore-strength termination is off
         config = SgnConfig(cellSize = self.cellSize, dryDepth = 1e-5 * d, dispersiveDepth = self.dispersiveDepthRatio * d,
-                           breakingAngle = self.breakingAngle, terminationFroude = 0.0)
+                           breakingAngle = self.breakingAngle, terminationFroude = 0.0, bedFriction = self.bedFriction,
+                           manningCoefficient = self.manningCoefficient)
         self.solver = SgnSolver(self.bathymetry, config)
 
         x, bed = self.solver.x, self.solver.bed

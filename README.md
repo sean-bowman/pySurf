@@ -462,12 +462,16 @@ The Serre-Green-Naghdi (SGN) equations keep the full nonlinearity of the shallow
 | Breaking height $H_b/d$, $H/d = 0.3$, slope 1:35, 50 cells per depth | Grilli et al. (1997) | 0.476 | 0.454 | -4.5% | Pass (10%) |
 | Breaking depth $h_b/d$ | Grilli et al. (1997) | 0.345 | 0.352 | +2.0% | Pass (15%) |
 | Breaking index $H_b/h_b$ | Grilli et al. (1997) | 1.380 | 1.291 | -6.5% | |
-| Non-breaking runup $R/d$, $H/d = 0.019$, slope 1:19.85 | Synolakis (1987) | 0.0890 | 0.0874 | -1.8% | Pass (10%) |
+| Non-breaking runup $R/d$, $H/d = 0.019$, slope 1:19.85, no friction | Synolakis (1987), inviscid law | 0.0890 | 0.0874 | -1.8% | Pass (10%) |
+| Non-breaking runup, smooth bed, $d$ = 0.30 m | Synolakis (1987), his two runs | 0.078, 0.076 | 0.0763 | -2.2%, +0.4% | Pass (10%) |
+| Breaking runup $R/d$, smooth bed, mean over 43 runs, $H/d$ = 0.056 to 0.633 | Synolakis (1987), table 1 | | | +6.6% | Pass (10%) |
+| Breaking runup, smooth bed, worst run ($d$ = 14.54 cm, $H/d = 0.610$) | Synolakis (1987), table 1 | 0.780 | 0.916 | +17.4% | Pass (20%) |
+| Breaking runup, 50 against 100 cells per depth, $H/d = 0.298$ | Resolution | 0.5799 | 0.5794 | -0.09% | Pass (3%) |
 | Exact SGN solitary wave, height and speed after 7 depths, 40 cells per depth | Closed form | | | < 0.01% | Pass, second order |
 | Standing wave period at $kd = 1$ | SGN linear dispersion | | | < 0.01% | Pass |
 | Dam break onto a dry bed | Ritter (1892) | | | 0.12% (L1) | Pass, first order |
 
-The breaking criteria are the published values, not tuned to Grilli: Tissier et al. took the 30-degree angle from Cienfuegos et al.'s (2010) fit to laboratory breaking. The breaking point is converged in resolution: $H_b/d$ is 0.452, 0.454 and 0.455 at 25, 50 and 100 cells per depth. The criterion is the sensitivity. Grilli's breaking point is where the face turns vertical, which a single-valued surface cannot reach, and a 25- or 35-degree angle moves $h_b/d$ to 0.390 or 0.321. Not validated: the bore after breaking, and the runup of a breaking wave. The runup tongue has no bed friction, so it climbs as a sheet millimeters thick and still moving fast when the run ends; the runup the summary reports for a breaking wave is not a measurement.
+The breaking criteria are the published values, not tuned to Grilli: Tissier et al. took the 30-degree angle from Cienfuegos et al.'s (2010) fit to laboratory breaking. The breaking point is converged in resolution: $H_b/d$ is 0.452, 0.454 and 0.455 at 25, 50 and 100 cells per depth. The criterion is the sensitivity. Grilli's breaking point is where the face turns vertical, which a single-valued surface cannot reach, and a 25- or 35-degree angle moves $h_b/d$ to 0.390 or 0.321. The runup rows run each of Synolakis's table 1 runs at its own depth on his smooth anodized aluminium beach (`validation/runup/breakingRunup.py`), with `bedFriction = 'smooth'`: the Darcy factor of a smooth wide channel, laminar (96/Re) or turbulent (Haaland's smooth-wall law) by the Reynolds number, so no coefficient is set. The breaking error grows with height, +2% on average below $H/d = 0.2$ and +14% above 0.5. Without friction the same runs stand +93% high, and the non-breaking run sits 12 to 15% above his two measured runs, which stand under the inviscid law by about what the bed takes. Manning's law with $n = 0.010$ (glass, Chow 1959) gives +0.9% on the breaking runs; it is reported, not judged, since no $n$ is published for aluminium. Not validated: the bore after breaking, and breaking runup on any bed but this smooth one. Without friction the runup tongue climbs as a sheet millimeters thick and still moving fast when the run ends, so the frictionless breaking runup is not a measurement.
 
 ### Reef break (swell, Serre-Green-Naghdi)
 
@@ -623,6 +627,7 @@ repo_root/
 ├── validation/steadyWaves/          The steady waves' Bernoulli peaks against Maklakov's at five depths
 ├── validation/waveQuality/          Peel and barrel measures read from the 3D and 2D runs already made
 ├── validation/waveMaker/            The absorbing paddle, the damping zone and the second harmonic in a tank, the long-lived standing wave the first exposed, and a train breaking over Blenkinsopp and Chaplin's reef
+├── validation/runup/                The 77 solitary-wave runs of Synolakis's (1987) table 1 on his smooth beach, with and without bed friction
 │
 └── src/
     └── pysurf/
@@ -745,7 +750,7 @@ The δ-SPH validation runs in the tables above (Grilli's breaking point, the Sur
 - [ ] SGN breaking that dissipates as a plunging breaker does on a steep reef, bringing the reef train's reflection and transmission to the flume's
 - [ ] Validate the shape of the splash-up against laboratory profiles of a breaking solitary wave
 - [ ] A breaking-height reference on steep reef faces firmer than flume video. On Quiroga and Cheung's (2013) reef both models fail high against the video but the boundary element model agrees with the flume's gauges; the thesis's gauge figures for the 0, 0.2 and 0.3 m flats. On Blenkinsopp and Chaplin's (2008) reef the SPH train breaks 30 to 37% high against indices that sit below most plane-slope data; the SPH wave just before breaking, handed to the boundary element model and read by the same tracker, would separate the reading from the solver
-- [ ] Bed friction in the swash, so the runup of a breaking wave can be checked against Synolakis's (1987) measured breaking runup
+- [X] Bed friction in the swash, smooth-wall or Manning, with the breaking runup checked against Synolakis's (1987) table 1 (`bedFriction`)
 - [ ] Validate the peeling breaker against a 3D simulation or a laboratory peel, and replace strip theory's spanwise velocity, which overstates the 3D ridge's by 70%
 
 ---

@@ -11,7 +11,9 @@ between walls, and a dam break onto a dry bed converges to Ritter's (1892) solut
 part: a small standing wave in a closed basin oscillates at the SGN linear frequency, which differs
 from the shallow-water frequency by 15 percent at k d = 1, and the exact SGN solitary wave keeps
 its height and travels at sqrt(g (d + H)). The breaking switch: a solitary wave on a flat bed never
-breaks, and a steep front does.
+breaks, and a steep front does. The bed friction: the smooth-wall factor is the laminar sheet's
+96 / Re below the transition and within 2 percent of Colebrook's law above it, and a uniform sheet
+slows as each law's ordinary differential equation gives (laminar, turbulent smooth, Manning).
 
 Sean Bowman [10/11/2026]
 
@@ -21,11 +23,13 @@ import math
 
 import numpy as np
 import pytest
+from scipy.integrate import solve_ivp
 
 from pysurf import constants, waveTheory
 from pysurf.bathymetry import Bathymetry
-from pysurf.sgnSolver import (BreakingFront, SgnConfig, SgnSolver, WaveSource, boreFroudeNumber, dispersiveAcceleration,
-                              mirrored)
+from pysurf.errors import InvalidInputError
+from pysurf.sgnSolver import (BreakingFront, SgnConfig, SgnSolver, WaveSource, bedFrictionRate, boreFroudeNumber,
+                              dispersiveAcceleration, mirrored, smoothWallFrictionFactor)
 from pysurf.waveBreaking import profileCrest
 
 g = constants.gravity
@@ -347,3 +351,113 @@ def testAWeakBoreStopsBreakingAfterTheTransitionTimeAndCannotRestart():
     for _ in range(5):
         solver.step()
         assert solver.startedFronts == []
+
+#----------------------------------------------------------------------#
+# -- Bed Friction -- #
+#----------------------------------------------------------------------#
+
+def colebrookSmooth(reynolds: float) -> float:
+
+    '''Colebrook's smooth-wall friction factor, 1 / sqrt(f) = -2 log10(2.51 / (Re sqrt(f))), by fixed-point iteration.'''
+
+    inverseRoot = 8.0
+    for _ in range(100):
+        inverseRoot = -2.0 * math.log10(2.51 * inverseRoot / reynolds)
+
+    return inverseRoot**-2
+
+def testTheSmoothWallFactorIsLaminarThenColebrook():
+
+    '''
+
+    Below the transition the factor is the laminar sheet's 96 / Re; above it Haaland's form stays
+    within 2 percent of Colebrook's smooth-wall law; through the transition the larger of the two
+    changes without a jump.
+
+    '''
+
+    laminar = np.array([50.0, 500.0, 1000.0])
+    assert smoothWallFrictionFactor(laminar) == pytest.approx(96.0 / laminar)
+    for reynolds in (1e4, 1e5, 1e6, 1e7):
+        assert float(smoothWallFrictionFactor(np.array([reynolds]))[0]) == pytest.approx(colebrookSmooth(reynolds), rel = 0.02)
+    through = smoothWallFrictionFactor(np.geomspace(500.0, 5000.0, 2001))
+    assert np.max(np.abs(np.diff(np.log(through)))) < 0.01
+
+def sheetSpeed(law: str, depth: float, speed: float, duration: float, manningCoefficient: float = 0.0) -> float:
+
+    '''
+
+    A uniform sheet sliding along a flat bed between walls 40 m apart, its velocity read at the
+    middle after `duration`, before either wall's signal arrives there.
+
+    '''
+
+    flat = Bathymetry([0.0, 40.0], [0.0, 0.0], stillWaterLevel = depth)
+    config = SgnConfig(cellSize = 0.1, dispersive = False, bedFriction = law, manningCoefficient = manningCoefficient)
+    solver = SgnSolver(flat, config)
+    solver.setState(np.full(solver.x.size, depth), np.full(solver.x.size, speed))
+    assert 20.0 / (math.sqrt(g * depth) + speed) > duration
+    while solver.time < duration - 1e-12:
+        solver.step(min(1e-3, duration - solver.time))
+
+    return float(solver.velocity[solver.x.size // 2])
+
+def testALaminarSheetSlowsExponentially():
+
+    '''A 2 mm sheet at 5 cm/s (Re = 400): d u / d t = -3 nu u / h^2, so u = u0 exp(-3 nu t / h^2).'''
+
+    nu, depth, speed, duration = constants.freshwaterKinematicViscosity, 0.002, 0.05, 2.0
+    expected = speed * math.exp(-3.0 * nu * duration / depth**2)
+
+    assert sheetSpeed('smooth', depth, speed, duration) == pytest.approx(expected, rel = 0.005)
+
+def testATurbulentSheetSlowsAsTheSmoothWallLawGives():
+
+    '''
+
+    A 5 cm sheet at 0.5 m/s (Re = 1e5): d u / d t = -(f / 8) u^2 / h with f from the smooth-wall
+    law, against the same equation integrated to 1e-10.
+
+    '''
+
+    nu, depth, speed, duration = constants.freshwaterKinematicViscosity, 0.05, 0.5, 10.0
+
+    def slowing(_, state):
+        factor = float(smoothWallFrictionFactor(np.array([4.0 * state[0] * depth / nu]))[0])
+        return [-factor / 8.0 * state[0]**2 / depth]
+
+    expected = solve_ivp(slowing, (0.0, duration), [speed], rtol = 1e-10, atol = 1e-12).y[0, -1]
+
+    assert expected < 0.9 * speed
+    assert sheetSpeed('smooth', depth, speed, duration) == pytest.approx(expected, rel = 0.005)
+
+def testAManningSheetSlowsAsTheLawGives():
+
+    '''A 5 cm sheet at 0.5 m/s, n = 0.010: d u / d t = -g n^2 u^2 / h^(4/3), so u = u0 / (1 + g n^2 u0 t / h^(4/3)).'''
+
+    depth, speed, duration, n = 0.05, 0.5, 5.0, 0.010
+    expected = speed / (1.0 + g * n**2 * speed * duration / depth**(4.0 / 3.0))
+
+    assert sheetSpeed('manning', depth, speed, duration, manningCoefficient = n) == pytest.approx(expected, rel = 0.005)
+
+@pytest.mark.parametrize('law, coefficient', [('smooth', 0.0), ('manning', 0.010)])
+def testALakeAtRestStaysAtRestWithFriction(law, coefficient):
+
+    beach = Bathymetry.planeBeach(depth = 1.0, toeX = 3.0, slope = 0.1, endX = 20.0)
+    config = SgnConfig(cellSize = 0.05, dispersiveDepth = 0.02, bedFriction = law, manningCoefficient = coefficient)
+    solver = SgnSolver(beach, config)
+    start = solver.surface.copy()
+    for _ in range(200):
+        solver.step()
+
+    assert np.max(np.abs(solver.discharge)) < 1e-12
+    assert solver.surface[solver.wet] == pytest.approx(start[solver.wet], abs = 1e-12)
+
+def testFrictionIsOffByDefaultAndAnUnknownLawIsRefused():
+
+    assert np.all(bedFrictionRate(np.array([0.1, 1e-3]), np.array([0.1, 1e-3]), SgnConfig(cellSize = 0.1)) == 0.0)
+    flat = Bathymetry([0.0, 10.0], [0.0, 0.0], stillWaterLevel = 1.0)
+    with pytest.raises(InvalidInputError):
+        SgnSolver(flat, SgnConfig(cellSize = 0.1, bedFriction = 'chezy'))
+    with pytest.raises(InvalidInputError):
+        SgnSolver(flat, SgnConfig(cellSize = 0.1, bedFriction = 'manning'))
