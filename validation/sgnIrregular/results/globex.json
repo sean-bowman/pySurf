@@ -1,0 +1,1122 @@
+{
+ "run": "validation/sgnIrregular/globex.py read",
+ "judgedLaw": "manning013",
+ "verdicts": {
+  "5 A1 short mean": {
+   "value": 0.054989022850621905,
+   "bound": 0.1,
+   "passes": true
+  },
+  "5 A1 short worst": {
+   "value": 0.2178931634348511,
+   "bound": 0.2,
+   "passes": false
+  },
+  "6 A1 IG mean": {
+   "value": 0.10549986863635316,
+   "bound": 0.2,
+   "passes": true
+  },
+  "6 A1 IG worst": {
+   "value": 0.19781883065811268,
+   "bound": 0.35,
+   "passes": true
+  },
+  "7 A1 set-up": {
+   "value": 0.0003123001858265571,
+   "bound": 0.002,
+   "passes": true
+  },
+  "5 A2 short mean": {
+   "value": 0.03153532712290499,
+   "bound": 0.1,
+   "passes": true
+  },
+  "5 A2 short worst": {
+   "value": 0.10700001865383435,
+   "bound": 0.2,
+   "passes": true
+  },
+  "6 A2 IG mean": {
+   "value": 0.04733966108414602,
+   "bound": 0.2,
+   "passes": true
+  },
+  "6 A2 IG worst": {
+   "value": 0.1910718423620945,
+   "bound": 0.35,
+   "passes": true
+  },
+  "7 A2 set-up": {
+   "value": 0.000547799001000043,
+   "bound": 0.002,
+   "passes": true
+  },
+  "5 A3 short mean": {
+   "value": 0.0399876922300704,
+   "bound": 0.1,
+   "passes": true
+  },
+  "5 A3 short worst": {
+   "value": 0.2259812009969342,
+   "bound": 0.2,
+   "passes": false
+  },
+  "6 A3 IG mean": {
+   "value": 0.07439303078316566,
+   "bound": 0.2,
+   "passes": true
+  },
+  "6 A3 IG worst": {
+   "value": 0.15707016554684483,
+   "bound": 0.35,
+   "passes": true
+  },
+  "7 A3 set-up": {
+   "value": 0.0002680493910217274,
+   "bound": 0.002,
+   "passes": true
+  },
+  "5 B1 short mean": {
+   "value": 0.11042507863333062,
+   "bound": 0.1,
+   "passes": false
+  },
+  "5 B1 short worst": {
+   "value": 0.6162419025770294,
+   "bound": 0.2,
+   "passes": false
+  },
+  "6 B1 IG mean": {
+   "value": 0.23660647491087694,
+   "bound": 0.2,
+   "passes": false
+  },
+  "6 B1 IG worst": {
+   "value": 0.8347117294694226,
+   "bound": 0.35,
+   "passes": false
+  },
+  "7 B1 set-up": {
+   "value": 0.0017378399792802133,
+   "bound": 0.002,
+   "passes": true
+  },
+  "5 B2 short mean": {
+   "value": 0.08757754029322078,
+   "bound": 0.1,
+   "passes": true
+  },
+  "5 B2 short worst": {
+   "value": 0.5035193515820788,
+   "bound": 0.2,
+   "passes": false
+  },
+  "6 B2 IG mean": {
+   "value": 0.41269586350420906,
+   "bound": 0.2,
+   "passes": false
+  },
+  "6 B2 IG worst": {
+   "value": 3.7989276987840057,
+   "bound": 0.35,
+   "passes": false
+  },
+  "7 B2 set-up": {
+   "value": 0.0019722673894285365,
+   "bound": 0.002,
+   "passes": true
+  },
+  "5 B3 short mean": {
+   "value": 0.06891378527246735,
+   "bound": 0.1,
+   "passes": true
+  },
+  "5 B3 short worst": {
+   "value": 0.3819308047012213,
+   "bound": 0.2,
+   "passes": false
+  },
+  "6 B3 IG mean": {
+   "value": 0.23885888076306577,
+   "bound": 0.2,
+   "passes": false
+  },
+  "6 B3 IG worst": {
+   "value": 4.627157698172151,
+   "bound": 0.35,
+   "passes": false
+  },
+  "7 B3 set-up": {
+   "value": 0.000888126038942091,
+   "bound": 0.002,
+   "passes": true
+  },
+  "8 C1 total mean": {
+   "value": 0.055255044106549744,
+   "bound": 0.1,
+   "passes": true
+  },
+  "9 B2 short resolution": {
+   "value": 0.006749601820066162,
+   "bound": 0.03,
+   "passes": true
+  },
+  "9 B2 infragravity resolution": {
+   "value": 0.22839804294199129,
+   "bound": 0.03,
+   "passes": false
+  }
+ },
+ "passes": false,
+ "reported": {
+  "A1_manning013": {
+   "short": {
+    "meanAbsoluteError": 0.054989022850621905,
+    "worst": 0.2178931634348511,
+    "worstX": 82.436
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.10549986863635316,
+    "worst": 0.19781883065811268,
+    "worstX": 30.916
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0003123001858265571
+   },
+   "incidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.003582922585440158
+   },
+   "modelIncidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.002941886357132767,
+    "reflectedInfragravityHeight": 0.0028348254120339113
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.05684629804636051
+  },
+  "A1_manning017": {
+   "short": {
+    "meanAbsoluteError": 0.05993569744830601,
+    "worst": 0.23348941091394637,
+    "worstX": 82.436
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.14187547285663404,
+    "worst": 0.25619156207925564,
+    "worstX": 7.961
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0002984414454633483
+   },
+   "incidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.003582922585440158
+   },
+   "modelIncidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.00293899390312597,
+    "reflectedInfragravityHeight": 0.002367198774670518
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.05684629804636051
+  },
+  "A1_none": {
+   "short": {
+    "meanAbsoluteError": 0.04803889310628525,
+    "worst": 0.1970809276113582,
+    "worstX": 81.326
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.12570605330719928,
+    "worst": 0.3529703097386505,
+    "worstX": 11.957
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.00035169778981230523
+   },
+   "incidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.003582922585440158
+   },
+   "modelIncidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.002949767663144772,
+    "reflectedInfragravityHeight": 0.00538155470129375
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.05684629804636051
+  },
+  "A1_smooth": {
+   "short": {
+    "meanAbsoluteError": 0.05365877548128904,
+    "worst": 0.20794131418128015,
+    "worstX": 82.436
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.06075439353030989,
+    "worst": 0.15328203493046166,
+    "worstX": 52.836
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.00032164152763619326
+   },
+   "incidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.003582922585440158
+   },
+   "modelIncidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.00294273754809016,
+    "reflectedInfragravityHeight": 0.0034960905444900246
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.05684629804636051
+  },
+  "A2_manning013": {
+   "short": {
+    "meanAbsoluteError": 0.03153532712290499,
+    "worst": 0.10700001865383435,
+    "worstX": 81.326
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.04733966108414602,
+    "worst": 0.1910718423620945,
+    "worstX": 6.96
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.000547799001000043
+   },
+   "incidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.020228014055962775
+   },
+   "modelIncidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.023751096723628726,
+    "reflectedInfragravityHeight": 0.007597281972243316
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.01071028392857131
+  },
+  "A2_manning017": {
+   "short": {
+    "meanAbsoluteError": 0.03438943712977483,
+    "worst": 0.14250281230844353,
+    "worstX": 84.289
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.047817095619367395,
+    "worst": 0.17336869497207807,
+    "worstX": 6.96
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0005548830529309778
+   },
+   "incidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.020228014055962775
+   },
+   "modelIncidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.023720556098131146,
+    "reflectedInfragravityHeight": 0.006764321150247416
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.01071028392857131
+  },
+  "A2_none": {
+   "short": {
+    "meanAbsoluteError": 0.02889574387524294,
+    "worst": 0.09517446034479082,
+    "worstX": 71.335
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.08686764347519843,
+    "worst": 0.28859778185606366,
+    "worstX": 6.96
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.000531529757299402
+   },
+   "incidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.020228014055962775
+   },
+   "modelIncidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.023800178399050846,
+    "reflectedInfragravityHeight": 0.01233922836023586
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.01071028392857131
+  },
+  "A2_smooth": {
+   "short": {
+    "meanAbsoluteError": 0.030008860750480173,
+    "worst": 0.09744950954353115,
+    "worstX": 81.326
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.05407122370290116,
+    "worst": 0.2034546587003676,
+    "worstX": 6.96
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0005193551798345111
+   },
+   "incidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.020228014055962775
+   },
+   "modelIncidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.023764136698126246,
+    "reflectedInfragravityHeight": 0.008730002674289155
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.01071028392857131
+  },
+  "A3_manning013": {
+   "short": {
+    "meanAbsoluteError": 0.0399876922300704,
+    "worst": 0.2259812009969342,
+    "worstX": 81.326
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.07439303078316566,
+    "worst": 0.15707016554684483,
+    "worstX": 52.836
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0002680493910217274
+   },
+   "incidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.005731615402146469
+   },
+   "modelIncidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.0073180141314442265,
+    "reflectedInfragravityHeight": 0.004295841402663983
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.002797193869519227
+  },
+  "A3_manning017": {
+   "short": {
+    "meanAbsoluteError": 0.04211929566927371,
+    "worst": 0.23772853167771335,
+    "worstX": 81.326
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.0991926774757297,
+    "worst": 0.18459621321738384,
+    "worstX": 52.836
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.00025904337997932994
+   },
+   "incidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.005731615402146469
+   },
+   "modelIncidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.007311309449982176,
+    "reflectedInfragravityHeight": 0.0036355438857209464
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.002797193869519227
+  },
+  "A3_none": {
+   "short": {
+    "meanAbsoluteError": 0.03742388155524065,
+    "worst": 0.20712133262192034,
+    "worstX": 81.326
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.13794924108894832,
+    "worst": 0.4230289594870973,
+    "worstX": 16.996
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.00031606907917389795
+   },
+   "incidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.005731615402146469
+   },
+   "modelIncidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.00732849156943025,
+    "reflectedInfragravityHeight": 0.007887565874280252
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.002797193869519227
+  },
+  "A3_smooth": {
+   "short": {
+    "meanAbsoluteError": 0.03888256546539575,
+    "worst": 0.21888977336492432,
+    "worstX": 81.326
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.06275369071538585,
+    "worst": 0.1461364102825773,
+    "worstX": 13.339
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0002805290107199266
+   },
+   "incidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.005731615402146469
+   },
+   "modelIncidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.007320551947190531,
+    "reflectedInfragravityHeight": 0.0051963234080867745
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.002797193869519227
+  },
+  "B1_manning013": {
+   "short": {
+    "meanAbsoluteError": 0.11042507863333062,
+    "worst": 0.6162419025770294,
+    "worstX": 70.229
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.23660647491087694,
+    "worst": 0.8347117294694226,
+    "worstX": 62.097
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0017378399792802133
+   },
+   "incidentOnTheFlat": {
+    "groupFrequency": 0.06666666666666665,
+    "incident": 0.002266215935424515,
+    "reflected": 0.0003471690385416903,
+    "sharmaDean": 0.0022711970133319714
+   },
+   "modelIncidentOnTheFlat": {
+    "incident": 0.0026728574463868765,
+    "reflected": 0.0008482194106613786
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.0
+  },
+  "B1_manning013_160": {
+   "short": {
+    "meanAbsoluteError": 0.09407429920050574,
+    "worst": 0.38619159733844066,
+    "worstX": 73.185
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.3171001227734655,
+    "worst": 1.544997110972965,
+    "worstX": 16.996
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0020395673970752723
+   },
+   "incidentOnTheFlat": {
+    "groupFrequency": 0.06666666666666665,
+    "incident": 0.002266215935424515,
+    "reflected": 0.0003471690385416903,
+    "sharmaDean": 0.0022711970133319714
+   },
+   "modelIncidentOnTheFlat": {
+    "incident": 0.0025621086162541207,
+    "reflected": 0.0014784559251392031
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.0
+  },
+  "B1_manning017": {
+   "short": {
+    "meanAbsoluteError": 0.10996907404678954,
+    "worst": 0.6052157377476326,
+    "worstX": 70.229
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.2561142798309266,
+    "worst": 0.8602857514186044,
+    "worstX": 62.097
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0017267747243424833
+   },
+   "incidentOnTheFlat": {
+    "groupFrequency": 0.06666666666666665,
+    "incident": 0.002266215935424515,
+    "reflected": 0.0003471690385416903,
+    "sharmaDean": 0.0022711970133319714
+   },
+   "modelIncidentOnTheFlat": {
+    "incident": 0.002664175782718791,
+    "reflected": 0.0008019525785210859
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.0
+  },
+  "B1_none": {
+   "short": {
+    "meanAbsoluteError": 0.07076809325134982,
+    "worst": 0.7349567402259929,
+    "worstX": 84.289
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.9419753629443746,
+    "worst": 3.2212808519002873,
+    "worstX": 17.724
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.003053518308121136
+   },
+   "incidentOnTheFlat": {
+    "groupFrequency": 0.06666666666666665,
+    "incident": 0.002266215935424515,
+    "reflected": 0.0003471690385416903,
+    "sharmaDean": 0.0022711970133319714
+   },
+   "modelIncidentOnTheFlat": {
+    "incident": 0.002671166694323444,
+    "reflected": 0.0007341656516923254
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.0
+  },
+  "B1_smooth": {
+   "short": {
+    "meanAbsoluteError": 0.06531275298632988,
+    "worst": 0.66122030292397,
+    "worstX": 83.919
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.9438969532481561,
+    "worst": 2.995140902455029,
+    "worstX": 17.724
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.003170910836485071
+   },
+   "incidentOnTheFlat": {
+    "groupFrequency": 0.06666666666666665,
+    "incident": 0.002266215935424515,
+    "reflected": 0.0003471690385416903,
+    "sharmaDean": 0.0022711970133319714
+   },
+   "modelIncidentOnTheFlat": {
+    "incident": 0.002691238908754873,
+    "reflected": 0.0005040336985432771
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.0
+  },
+  "B2_manning013": {
+   "short": {
+    "meanAbsoluteError": 0.08757754029322078,
+    "worst": 0.5035193515820788,
+    "worstX": 68.009
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.41269586350420906,
+    "worst": 3.7989276987840057,
+    "worstX": 27.067
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0019722673894285365
+   },
+   "incidentOnTheFlat": {
+    "groupFrequency": 0.04200000000000004,
+    "incident": 0.0020705830897794104,
+    "reflected": 0.0014526257454326934,
+    "sharmaDean": 0.002058780597536898
+   },
+   "modelIncidentOnTheFlat": {
+    "incident": 0.002538495007798013,
+    "reflected": 0.00036214149398667336
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.0
+  },
+  "B2_manning013_160": {
+   "short": {
+    "meanAbsoluteError": 0.09432714211328694,
+    "worst": 0.43919772140639746,
+    "worstX": 73.185
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.18429782056221777,
+    "worst": 1.3083853834519177,
+    "worstX": 27.067
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0020457076351438285
+   },
+   "incidentOnTheFlat": {
+    "groupFrequency": 0.04200000000000004,
+    "incident": 0.0020705830897794104,
+    "reflected": 0.0014526257454326934,
+    "sharmaDean": 0.002058780597536898
+   },
+   "modelIncidentOnTheFlat": {
+    "incident": 0.002595199210235594,
+    "reflected": 0.0012350370243582518
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.0
+  },
+  "B2_manning013_320": {
+   "short": {
+    "meanAbsoluteError": 0.09765881669212363,
+    "worst": 0.5068929379663945,
+    "worstX": 73.185
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.55432499384549,
+    "worst": 3.990010942817153,
+    "worstX": 27.067
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0013810468391476257
+   },
+   "incidentOnTheFlat": {
+    "groupFrequency": 0.04200000000000004,
+    "incident": 0.0020705830897794104,
+    "reflected": 0.0014526257454326934,
+    "sharmaDean": 0.002058780597536898
+   },
+   "modelIncidentOnTheFlat": {
+    "incident": 0.002588386651737471,
+    "reflected": 0.001569201001418595
+   },
+   "sourceSecondOrder": null,
+   "droppedVariance": 0.0
+  },
+  "B2_manning017": {
+   "short": {
+    "meanAbsoluteError": 0.10416941883827986,
+    "worst": 0.5787398577809733,
+    "worstX": 68.009
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.35459498914930143,
+    "worst": 2.096115989238057,
+    "worstX": 27.067
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0016803122472454273
+   },
+   "incidentOnTheFlat": {
+    "groupFrequency": 0.04200000000000004,
+    "incident": 0.0020705830897794104,
+    "reflected": 0.0014526257454326934,
+    "sharmaDean": 0.002058780597536898
+   },
+   "modelIncidentOnTheFlat": {
+    "incident": 0.0025527249793534995,
+    "reflected": 0.0009277111228234154
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.0
+  },
+  "B2_none": {
+   "short": {
+    "meanAbsoluteError": 0.051967018594214834,
+    "worst": 0.2761740136562092,
+    "worstX": 65.797
+   },
+   "infragravity": {
+    "meanAbsoluteError": 1.225303680083699,
+    "worst": 8.344206183440079,
+    "worstX": 27.067
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0022484248455302636
+   },
+   "incidentOnTheFlat": {
+    "groupFrequency": 0.04200000000000004,
+    "incident": 0.0020705830897794104,
+    "reflected": 0.0014526257454326934,
+    "sharmaDean": 0.002058780597536898
+   },
+   "modelIncidentOnTheFlat": {
+    "incident": 0.0025300896335827285,
+    "reflected": 0.0013963377346582454
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.0
+  },
+  "B2_smooth": {
+   "short": {
+    "meanAbsoluteError": 0.07310703473084569,
+    "worst": 0.42480951733396966,
+    "worstX": 67.269
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.6172183726178968,
+    "worst": 5.202955720794216,
+    "worstX": 27.067
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.002156670664404762
+   },
+   "incidentOnTheFlat": {
+    "groupFrequency": 0.04200000000000004,
+    "incident": 0.0020705830897794104,
+    "reflected": 0.0014526257454326934,
+    "sharmaDean": 0.002058780597536898
+   },
+   "modelIncidentOnTheFlat": {
+    "incident": 0.002528235565006995,
+    "reflected": 0.00034016809511129743
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.0
+  },
+  "B3_manning013": {
+   "short": {
+    "meanAbsoluteError": 0.06891378527246735,
+    "worst": 0.3819308047012213,
+    "worstX": 71.335
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.23885888076306577,
+    "worst": 4.627157698172151,
+    "worstX": 28.166
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.000888126038942091
+   },
+   "incidentOnTheFlat": {
+    "groupFrequency": 0.04200000000000004,
+    "incident": 0.005042790700987264,
+    "reflected": 0.003879945572831238,
+    "sharmaDean": 0.005087407891980425
+   },
+   "modelIncidentOnTheFlat": {
+    "incident": 0.006222047995982357,
+    "reflected": 0.002118663424201934
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.0
+  },
+  "B3_manning013_160": {
+   "short": {
+    "meanAbsoluteError": 0.0761503354737041,
+    "worst": 0.3820204398753526,
+    "worstX": 83.176
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.23512423957449957,
+    "worst": 5.617188494133344,
+    "worstX": 28.166
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0013301263250650132
+   },
+   "incidentOnTheFlat": {
+    "groupFrequency": 0.04200000000000004,
+    "incident": 0.005042790700987264,
+    "reflected": 0.003879945572831238,
+    "sharmaDean": 0.005087407891980425
+   },
+   "modelIncidentOnTheFlat": {
+    "incident": 0.006297762520752679,
+    "reflected": 0.0028893535262596456
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.0
+  },
+  "B3_manning017": {
+   "short": {
+    "meanAbsoluteError": 0.07008118599802382,
+    "worst": 0.37387263942769877,
+    "worstX": 71.335
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.2716737926290987,
+    "worst": 5.1447730842292065,
+    "worstX": 28.166
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0009120080662496781
+   },
+   "incidentOnTheFlat": {
+    "groupFrequency": 0.04200000000000004,
+    "incident": 0.005042790700987264,
+    "reflected": 0.003879945572831238,
+    "sharmaDean": 0.005087407891980425
+   },
+   "modelIncidentOnTheFlat": {
+    "incident": 0.006196440745480604,
+    "reflected": 0.001425508629526589
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.0
+  },
+  "B3_none": {
+   "short": {
+    "meanAbsoluteError": 0.0705228149435072,
+    "worst": 0.3975046684798693,
+    "worstX": 71.335
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.5659051847855574,
+    "worst": 8.947571121582415,
+    "worstX": 28.166
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0008999231261570911
+   },
+   "incidentOnTheFlat": {
+    "groupFrequency": 0.04200000000000004,
+    "incident": 0.005042790700987264,
+    "reflected": 0.003879945572831238,
+    "sharmaDean": 0.005087407891980425
+   },
+   "modelIncidentOnTheFlat": {
+    "incident": 0.0061874124111980285,
+    "reflected": 0.004121073691061103
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.0
+  },
+  "B3_smooth": {
+   "short": {
+    "meanAbsoluteError": 0.0691711378925717,
+    "worst": 0.3860515069605881,
+    "worstX": 71.335
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.2856332755141913,
+    "worst": 5.04107711830973,
+    "worstX": 28.166
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0008659477802303901
+   },
+   "incidentOnTheFlat": {
+    "groupFrequency": 0.04200000000000004,
+    "incident": 0.005042790700987264,
+    "reflected": 0.003879945572831238,
+    "sharmaDean": 0.005087407891980425
+   },
+   "modelIncidentOnTheFlat": {
+    "incident": 0.006235756208625173,
+    "reflected": 0.003129385981157873
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.0
+  },
+  "C1_manning013": {
+   "short": {
+    "meanAbsoluteError": 0.7826301263578793,
+    "worst": 0.9479275022236715,
+    "worstX": 66.907
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.05563615151640467,
+    "worst": 0.2903216952488967,
+    "worstX": 82.066
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0001583608131219636
+   },
+   "incidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.032749631990353856
+   },
+   "modelIncidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.03272744022475993,
+    "reflectedInfragravityHeight": 0.0051019785223322765
+   },
+   "sourceSecondOrder": false,
+   "droppedVariance": 0.0
+  },
+  "C1_manning013_secondOrder": {
+   "short": {
+    "meanAbsoluteError": 6.220781884724583,
+    "worst": 28.679884323398298,
+    "worstX": 71.335
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.8809074175713684,
+    "worst": 1.4711763984419677,
+    "worstX": 46.865
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0006078249905151653
+   },
+   "incidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.032749631990353856
+   },
+   "modelIncidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.06400812090264364,
+    "reflectedInfragravityHeight": 0.0038608343459301765
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.0
+  },
+  "C1_manning017": {
+   "short": {
+    "meanAbsoluteError": 0.7885340142188618,
+    "worst": 0.9578017695920985,
+    "worstX": 66.907
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.08788999020397269,
+    "worst": 0.28796346350436175,
+    "worstX": 82.066
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.00021112785818070605
+   },
+   "incidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.032749631990353856
+   },
+   "modelIncidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.03272479961461828,
+    "reflectedInfragravityHeight": 0.004420741321536198
+   },
+   "sourceSecondOrder": false,
+   "droppedVariance": 0.0
+  },
+  "C1_manning017_secondOrder": {
+   "short": {
+    "meanAbsoluteError": 6.193097419994099,
+    "worst": 28.360924017514595,
+    "worstX": 71.335
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.873135431155869,
+    "worst": 1.4944690383383135,
+    "worstX": 47.415
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0006777156654872718
+   },
+   "incidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.032749631990353856
+   },
+   "modelIncidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.06398404327524235,
+    "reflectedInfragravityHeight": 0.002471707853890534
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.0
+  },
+  "C1_none": {
+   "short": {
+    "meanAbsoluteError": 0.7980129033893726,
+    "worst": 0.9492587213216103,
+    "worstX": 68.379
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.18198387858527632,
+    "worst": 0.4239305424725712,
+    "worstX": 81.696
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0003764609325876606
+   },
+   "incidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.032749631990353856
+   },
+   "modelIncidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.032731150659431434,
+    "reflectedInfragravityHeight": 0.004571297738735977
+   },
+   "sourceSecondOrder": false,
+   "droppedVariance": 0.0
+  },
+  "C1_none_secondOrder": {
+   "short": {
+    "meanAbsoluteError": 6.238200769767242,
+    "worst": 29.108456215562292,
+    "worstX": 71.335
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.9062391606330644,
+    "worst": 1.3989097833203816,
+    "worstX": 44.11
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0005771893472108139
+   },
+   "incidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.032749631990353856
+   },
+   "modelIncidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.06405094144896081,
+    "reflectedInfragravityHeight": 0.006300962593920595
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.0
+  },
+  "C1_smooth": {
+   "short": {
+    "meanAbsoluteError": 0.7412853933479953,
+    "worst": 0.9272164119699159,
+    "worstX": 66.907
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.0509952946355942,
+    "worst": 0.24906415099388224,
+    "worstX": 82.066
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.00020610680580499926
+   },
+   "incidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.032749631990353856
+   },
+   "modelIncidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.03273112346671891,
+    "reflectedInfragravityHeight": 0.005716521122403407
+   },
+   "sourceSecondOrder": false,
+   "droppedVariance": 0.0
+  },
+  "C1_smooth_secondOrder": {
+   "short": {
+    "meanAbsoluteError": 6.220291325340673,
+    "worst": 28.68498305918816,
+    "worstX": 71.335
+   },
+   "infragravity": {
+    "meanAbsoluteError": 0.8878353210680445,
+    "worst": 1.435287781855513,
+    "worstX": 46.865
+   },
+   "setUp": {
+    "meanAbsoluteDifference": 0.0005547273639515129
+   },
+   "incidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.032749631990353856
+   },
+   "modelIncidentOnTheFlat": {
+    "incidentInfragravityHeight": 0.06404306681756677,
+    "reflectedInfragravityHeight": 0.005870837262558397
+   },
+   "sourceSecondOrder": true,
+   "droppedVariance": 0.0
+  },
+  "resolution": {
+   "B1": {
+    "80": {
+     "short": 0.11042507863333062,
+     "infragravity": 0.23660647491087694
+    },
+    "160": {
+     "short": 0.09407429920050574,
+     "infragravity": 0.3171001227734655
+    }
+   },
+   "B2": {
+    "80": {
+     "short": 0.08757754029322078,
+     "infragravity": 0.41269586350420906
+    },
+    "160": {
+     "short": 0.09432714211328694,
+     "infragravity": 0.18429782056221777
+    },
+    "320": {
+     "short": 0.09765881669212363,
+     "infragravity": 0.55432499384549
+    }
+   },
+   "B3": {
+    "80": {
+     "short": 0.06891378527246735,
+     "infragravity": 0.23885888076306577
+    },
+    "160": {
+     "short": 0.0761503354737041,
+     "infragravity": 0.23512423957449957
+    }
+   }
+  }
+ }
+}

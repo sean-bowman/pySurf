@@ -51,10 +51,10 @@ first step its Froude number falls below 1.3; the solver waits 5 sqrt(h / g), wh
 at the threshold from switching off and on. That time is the T* of Kennedy et al. (2000), in
 their Boussinesq model the time the breaking-onset threshold takes to relax from 0.65 to 0.15
 sqrt(g h), set for their equations and by their account not universal. And a front starts
-breaking only if it would pass the termination test, which Tissier et al. do not require. The solver follows one front at a time: before
-breaking, the one under the highest wet crest; once breaking, the same front from step to step.
-That suits a single solitary wave; periodic waves need the dissipation-based front tracking Tissier
-et al. describe.
+breaking only if it would pass the termination test, which Tissier et al. do not require. Every
+front on the surface is checked each step: a breaking front keeps its zone while it is found again
+where it should have travelled, at the long-wave speed under it, and any other front starts
+breaking by the same tests, so several waves can break at once.
 
 The dispersive part is also off in water shallower than `dispersiveDepth` and in dry cells, where
 it would act on a sheet a few cells thick at the waterline.
@@ -66,6 +66,12 @@ closed form) or turbulent (Haaland's smooth-wall law) by the Reynolds number 4 |
 needs only the water's viscosity. Either acts most where the water is thinnest: in the runup
 tongue, which without it climbs as a sheet a fraction of a millimeter thick. The stress is taken
 for steady flow at the local depth and velocity, the usual closure of depth-averaged swash models.
+
+Waves enter through Wei et al.'s (1999) mass source: `WaveSource` for a regular wave, and
+`SpectralSource` for any sum of components, each set at its own SGN wavenumber, with each pair's
+bound long wave added as a second-order volume flux (Sharma and Dean 1981) so groups do not shed
+free long waves at the source. Sponges, or Jacobsen et al.'s (2012) relaxation zones (`relaxLeft`,
+`relaxRight`), absorb what leaves the domain.
 
 References:
 -----------
@@ -88,6 +94,12 @@ Haaland, S.E. (1983) -- Simple and explicit formulas for the friction factor in 
     J. Fluids Eng. 105(1), 89-90.
 Chow, V.T. (1959) -- Open-Channel Hydraulics, McGraw-Hill: the laminar factor of a wide channel and
     Manning's n.
+Sharma, J.N. & Dean, R.G. (1981) -- Second-order directional seas and associated wave forces, Soc.
+    Petrol. Eng. J. 21, 129-140.
+Jacobsen, N.G., Fuhrman, D.R. & Fredsoe, J. (2012) -- A wave generation toolbox for the open-source
+    CFD library: OpenFoam, Int. J. Numer. Meth. Fluids 70, 1073-1088.
+Ruessink, B.G. et al. (2013) -- GLOBEX: wave dynamics on a gently sloping laboratory beach, Proc.
+    Coastal Dynamics 2013, 1351-1362; data doi:10.5281/zenodo.4009405.
 
 ----------------------------------------------------------------------
                             Validation status
@@ -110,6 +122,21 @@ on. tests/testValidationSurfaceWave.py runs the solitary wave on a slope against
 the breaking and non-breaking runup with friction against his table 1. The results are recorded in
 `pysurf.SurfaceBreakingWave`.
 
+The spectral source and the absorbers: tests/testSgnIrregular.py checks that a one-component
+`SpectralSource` is the regular source and that a single component reaches its target within 1.5
+percent in amplitude and 3 degrees in phase. validation/sgnIrregular/constantDepth.py holds them to
+closed forms over a flat bed 0.85 m deep: a JONSWAP spectrum's H_m0 within 1.3 percent, each band
+within 3.6; the bound long wave of two bichromatic groups at a tenth of their amplitudes within 6
+percent of Sharma and Dean's; both absorbers reflecting under 1 percent. validation/sgnIrregular/
+globex.py holds the model to the GLOBEX flume's 1:80 beach (Ruessink et al. 2013) with Manning's
+n = 0.013 at 80 cells per peak wavelength. Validated: three JONSWAP seas' short-wave and
+infragravity heights seaward of the swash (mean errors 3.2 to 5.5 and 4.7 to 10.5 percent), set-up
+within 2 mm, and a long wave within 5.5 percent. Not validated: the long waves of bichromatic
+groups. Their infragravity heights fail (mean errors 24 to 41 percent) and do not converge with
+resolution. In one case at every resolution, and in all three from 160 cells per peak wavelength,
+the surf zone sends offshore a long wave that does not repeat from one group to the next, which the
+flume does not carry; the breaking switch is the likely source (untested).
+
 Sean Bowman [10/11/2026]
 
 '''
@@ -126,7 +153,7 @@ from scipy.linalg import solve_banded
 from scipy.signal import find_peaks
 
 # Local imports
-from pysurf import constants, waveTheory
+from pysurf import constants, seaStates, waveTheory
 from pysurf.bathymetry import Bathymetry
 from pysurf.errors import InvalidInputError
 from pysurf.waveBreaking import WaveFront, waveFront
@@ -174,6 +201,9 @@ class SgnConfig:
         Width of the absorbing layer at each end [m]; 0 for none
     spongeRate : float
         Largest damping rate in the absorbing layers, at the ends [1/s]
+    relaxLeft, relaxRight : float
+        Width of the relaxation zone at each end [m]; 0 for none. After each step the depth and
+        discharge there are blended toward still water with Jacobsen et al.'s (2012) weight
     bedFriction : str
         Stress the bed puts on the water: 'none'; 'manning', with `manningCoefficient`; or 'smooth',
         a hydrodynamically smooth bed, laminar or turbulent by the Reynolds number
@@ -199,6 +229,8 @@ class SgnConfig:
     spongeLeft: float = 0.0
     spongeRight: float = 0.0
     spongeRate: float = 0.0
+    relaxLeft: float = 0.0
+    relaxRight: float = 0.0
     bedFriction: str = 'none'
     manningCoefficient: float = 0.0
     kinematicViscosity: float = constants.freshwaterKinematicViscosity
@@ -610,6 +642,179 @@ class WaveSource:
 
         return self.amplitude * ramp * math.sin(self.angularFrequency * time) * shape
 
+def serreWavenumbers(angularFrequency: np.ndarray, depth: float, gravity: float = constants.gravity,
+                     alpha: float = 1.0) -> np.ndarray:
+
+    '''`waveTheory.serreWavenumber` for an array of angular frequencies [rad/m].'''
+
+    omega2 = np.asarray(angularFrequency, dtype = float)**2
+    b = depth**2 / 3.0
+    quadratic = gravity * depth * (alpha - 1.0) * b
+    linear = gravity * depth - omega2 * alpha * b
+    if abs(quadratic) < 1e-15:
+        return np.sqrt(omega2 / linear)
+
+    return np.sqrt((-linear + np.sqrt(linear**2 + 4.0 * quadratic * omega2)) / (2.0 * quadratic))
+
+class SpectralSource:
+
+    '''
+
+    An internal generator for many components: the Gaussian mass source of `WaveSource` (Wei, Kirby
+    and Sinha 1999) driven by a sum of frequencies, so that the wave radiated toward +x matches a
+    target sea at a reference point, with the second-order waves bound to its groups.
+
+    The source is S(x, t) = exp(-gamma (x - x_s)^2) r(t) s(t), with r a linear ramp and
+
+        s(t) = sum_j T(omega_j) b_j cos(omega_j t - theta_j)
+
+    where T is `WaveSource`'s transfer function at the model's wavenumber of omega_j, with one width
+    for every component from the peak wavelength, gamma = 80 / (delta^2 L_p^2) (Wei et al.'s
+    choice for irregular waves). Each first-order component of the target, a_n cos(k_n x_r -
+    omega_n t + e_n) at x_r, is carried back to the source along the model's own wavenumber k^M:
+    b_n = a_n, theta_n = k_n x_r + e_n + k^M_n (x_s - x_r). Components whose linear phase speed in
+    the model departs from Airy's by more than `phaseSpeedTolerance` are dropped
+    (`droppedVariance` records the share).
+
+    Second order. A source of first-order components puts no volume flux at the group or harmonic
+    frequencies into the water, while the waves bound to the groups (`seaStates.boundWaves`, Sharma
+    and Dean 1981) carry one each way from the source, (Omega / K) eta_B. With the low-pass surface
+    and flux continuous across a narrow source, a first-order source therefore sheds a free wave
+    -(c_B / c_F) eta_B each way, c_B = Omega / K the bound wave's speed and c_F the free wave's.
+    The source adds, for every bound component, a free component of amplitude (c_B / c_F) eta_B
+    at x_s, which cancels it. The continuity argument is exact for waves long against the source,
+    the difference terms; for the harmonics it is the long-wave estimate.
+
+    Parameters:
+    -----------
+    sea : seaStates.Sea
+        The target's first-order components, long-crested toward +x
+    depth : float
+        Still-water depth at the source [m]
+    centerX : float
+        Source center x_s [m]
+    referenceX : float | None
+        Where the target holds, x_r [m]; the source center by default
+    alpha : float
+        Dispersion parameter of the equations the source drives
+    peakFrequency : float | None
+        For the source width [Hz]; the largest component's by default
+    rampTime : float
+        Time over which the source ramps from zero [s]
+    phaseSpeedTolerance : float
+        Largest relative departure of the model's linear phase speed from Airy's for a component
+        to be kept
+    boundWaves : bool
+        Add the second-order correction
+    differenceBelow, sumBelow : float
+        Bound components kept: group frequencies below `differenceBelow` [Hz], harmonics below
+        `sumBelow` [Hz] and inside the phase-speed tolerance
+    frequencyStep : float | None
+        When every frequency is a multiple of this [Hz], s(t) is tabulated once over its period by
+        an inverse FFT and interpolated; otherwise it is summed at each call
+    sampleRate : float
+        Table rate [Hz] for the tabulated signal
+
+    '''
+
+    def __init__(self, sea, depth: float, centerX: float, referenceX: float | None = None, alpha: float = 1.0,
+                 peakFrequency: float | None = None, rampTime: float = 0.0, phaseSpeedTolerance: float = 0.03,
+                 boundWaves: bool = True, differenceBelow: float = math.inf, sumBelow: float = math.inf,
+                 frequencyStep: float | None = None, sampleRate: float = 128.0, widthShare: float = 0.5,
+                 gravity: float = constants.gravity) -> None:
+
+        self.depth, self.centerX = depth, centerX
+        self.referenceX = centerX if referenceX is None else referenceX
+        self.alpha, self.rampTime, self.gravity = alpha, rampTime, gravity
+        frequency = np.asarray(sea.frequency, dtype = float)
+        omega = 2.0 * math.pi * frequency
+        airy = np.asarray(sea.wavenumber, dtype = float)
+        model = serreWavenumbers(omega, depth, gravity, alpha)
+        # Phase speed in the model against Airy's: c_M / c_A = k_A / k_M
+        kept = np.abs(airy / model - 1.0) <= phaseSpeedTolerance
+        variance = np.sum(np.asarray(sea.amplitude)**2)
+        self.droppedVariance = float(np.sum(np.asarray(sea.amplitude)[~kept]**2) / variance) if variance > 0.0 else 0.0
+        self.maximumFrequency = float(frequency[kept].max()) if np.any(kept) else 0.0
+        peak = peakFrequency if peakFrequency is not None else float(frequency[np.argmax(sea.amplitude)])
+        peakWavenumber = float(serreWavenumbers(np.array([2.0 * math.pi * peak]), depth, gravity, alpha)[0])
+        self.gamma = 80.0 / (widthShare**2 * (2.0 * math.pi / peakWavenumber)**2)    # [1/m^2]
+
+        # First order: the target carried back to the source along the model's wavenumber
+        first = seaStates.Sea(frequency[kept], np.asarray(sea.amplitude)[kept], np.asarray(sea.phase)[kept], 0.0, depth, gravity)
+        theta = airy[kept] * self.referenceX + first.phase + model[kept] * (centerX - self.referenceX)
+        omegas, amplitudes, phases = [omega[kept]], [first.amplitude], [theta]
+
+        # Second order: a free component at the source against each bound one
+        self.boundCount = 0
+        if boundWaves and first.frequency.size > 0:
+            bound = seaStates.boundWaves(first, differenceBelow = differenceBelow, sumBelow = sumBelow)
+            boundOmega = 2.0 * math.pi * bound.frequency
+            freeModel = serreWavenumbers(boundOmega, depth, gravity, alpha)
+            freeAiry = np.asarray(waveTheory.dispersionWavenumber(boundOmega, depth, gravity), dtype = float)
+            usable = (np.abs(freeAiry / freeModel - 1.0) <= phaseSpeedTolerance) & (boundOmega > 0.0)
+            n, m = bound.parents[:, 0], bound.parents[:, 1]
+            boundModel = model[kept][n] + bound.kind * model[kept][m]
+            ratio = freeModel / np.abs(boundModel)
+            omegas.append(boundOmega[usable])
+            amplitudes.append((ratio * bound.amplitude)[usable])
+            phases.append((theta[n] + bound.kind * theta[m])[usable])
+            self.boundCount = int(np.sum(usable))
+        omegaAll, amplitudeAll, phaseAll = (np.concatenate(parts) for parts in (omegas, amplitudes, phases))
+
+        # The transfer function of each component at the model's wavenumber
+        k = serreWavenumbers(omegaAll, depth, gravity, alpha)
+        b = depth**2 / 3.0
+        slope = 2.0 * gravity * depth * k + 4.0 * gravity * depth * (alpha - 1.0) * b * k**3 - 2.0 * omegaAll**2 * alpha * b * k
+        transform = math.sqrt(math.pi / self.gamma) * np.exp(-k**2 / (4.0 * self.gamma))
+        strength = amplitudeAll * np.abs(slope) / (omegaAll * (1.0 + alpha * b * k**2) * transform)    # [m/s]
+        self.omega, self.strength, self.phase = omegaAll, strength, phaseAll
+
+        self.period = None
+        self._table = None
+        if frequencyStep is not None and omegaAll.size > 0:
+            bins = omegaAll / (2.0 * math.pi * frequencyStep)
+            index = np.rint(bins).astype(np.int64)
+            if np.max(np.abs(bins - index)) > 1e-6:
+                raise InvalidInputError('Every frequency must be a multiple of the frequency step.',
+                                        parameterName = 'frequencyStep', value = frequencyStep)
+            period = 1.0 / frequencyStep
+            samples = int(math.ceil(period * sampleRate))
+            samples += samples % 2
+            if index.max() >= samples // 2:
+                raise InvalidInputError('The table rate does not resolve the highest frequency.', parameterName = 'sampleRate',
+                                        value = sampleRate)
+            spectrum = np.zeros(samples // 2 + 1, dtype = complex)
+            # s(t) = Re sum C e^{-i Omega t}, C = strength e^{i theta}; irfft sums conj(C) e^{+i Omega t}
+            np.add.at(spectrum, index, 0.5 * samples * strength * np.exp(-1j * phaseAll))
+            spectrum[0] *= 2.0
+            self.period = period
+            self._table = np.fft.irfft(spectrum, n = samples)
+            self._tableStep = period / samples
+        self._shapeFor, self._shape = None, None
+
+    def signal(self, time: float) -> float:
+
+        '''s(t), before the ramp and the shape [m/s].'''
+
+        if self._table is not None:
+            position = (time % self.period) / self._tableStep
+            low = int(position)
+            share = position - low
+            table = self._table
+            return float((1.0 - share) * table[low % table.size] + share * table[(low + 1) % table.size])
+
+        return float(np.sum(self.strength * np.cos(self.omega * time - self.phase)))
+
+    def rate(self, x: np.ndarray, time: float) -> np.ndarray:
+
+        '''The mass source at each position and time, d h / d t [m/s].'''
+
+        if self._shapeFor is not x:
+            self._shapeFor, self._shape = x, np.exp(-self.gamma * (x - self.centerX)**2)
+        ramp = min(1.0, time / self.rampTime) if self.rampTime > 0.0 else 1.0
+
+        return self._shape * (ramp * self.signal(time))
+
 @dataclass
 class BreakingFront:
 
@@ -657,7 +862,7 @@ class SgnSolver:
 
     '''
 
-    def __init__(self, bathymetry: Bathymetry, config: SgnConfig, source: WaveSource | None = None) -> None:
+    def __init__(self, bathymetry: Bathymetry, config: SgnConfig, source: WaveSource | SpectralSource | None = None) -> None:
 
         if config.bedFriction not in bedFrictionLaws:
             raise InvalidInputError(f'Bed friction must be one of {", ".join(bedFrictionLaws)}.',
@@ -695,6 +900,7 @@ class SgnSolver:
         self.stillDepth = np.maximum(bathymetry.stillWaterLevel - self.bed, 0.0)    # [m]
         self._frontMinHeight = config.frontMinHeight or 0.01 * float(np.max(self.stillDepth))
         self.spongeRate = self._spongeProfile()                                    # [1/s]
+        self.relaxWeight = self._relaxationProfile()
 
     # -- State -- #
     @property
@@ -768,6 +974,28 @@ class SgnSolver:
             rate = np.maximum(rate, config.spongeRate * share**2)
 
         return rate
+
+    def _relaxationProfile(self) -> np.ndarray | None:
+
+        '''
+
+        Weight of the computed solution in the relaxation zones, Jacobsen et al.'s (2012)
+        alpha(chi) = 1 - (exp(chi^3.5) - 1) / (exp(1) - 1), chi rising from 0 at the zone's inner
+        edge to 1 at the end of the domain; None without zones.
+
+        '''
+
+        config, x = self.config, self.x
+        if config.relaxLeft <= 0.0 and config.relaxRight <= 0.0:
+            return None
+        chi = np.zeros_like(x)
+        start, end = self.bathymetry.startX, self.bathymetry.endX
+        if config.relaxLeft > 0.0:
+            chi = np.maximum(chi, np.clip((start + config.relaxLeft - x) / config.relaxLeft, 0.0, 1.0))
+        if config.relaxRight > 0.0:
+            chi = np.maximum(chi, np.clip((x - (end - config.relaxRight)) / config.relaxRight, 0.0, 1.0))
+
+        return 1.0 - (np.exp(chi**3.5) - 1.0) / (math.e - 1.0)
 
     def _rates(self, depth: np.ndarray, discharge: np.ndarray, active: np.ndarray,
                time: float) -> tuple[np.ndarray, np.ndarray]:
@@ -946,6 +1174,11 @@ class SgnSolver:
         h3, q3 = self._clean(h0 / 3.0 + 2.0 / 3.0 * (h2 + dt * rateH), q0 / 3.0 + 2.0 / 3.0 * (q2 + dt * rateQ))
         if self.config.bedFriction != 'none':
             q3 = q3 / (1.0 + dt * bedFrictionRate(h3, q3, self.config))
+        if self.relaxWeight is not None:
+            # Blend toward still water, at rest, in the relaxation zones
+            weight = self.relaxWeight
+            h3 = weight * h3 + (1.0 - weight) * self.stillDepth
+            q3 = weight * q3
 
         self.depth, self.discharge = h3, q3
         self.time += dt
