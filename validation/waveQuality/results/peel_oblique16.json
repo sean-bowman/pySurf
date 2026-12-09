@@ -1,5 +1,5 @@
 {
- "run": "temp/phase3/obliqueReef_wide16.json",
+ "run": "validation/waveQuality/obliqueReef_wide16.json",
  "angle": 30.0,
  "skipped": [
   -3.0

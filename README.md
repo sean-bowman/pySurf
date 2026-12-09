@@ -439,10 +439,18 @@ Kelly Slater Wave Company judge their pool by most of these and publish no defin
 | The crest's speed normal to itself, the same five sections | $V_b \sin\alpha$ | 3.55 to 3.66 m/s measured on the face, 3.34 to 3.96 implied | Consistent |
 | Vortex ratio $L/W$, 2D Surf Ranch overturn at impact | Mead and Black's regression at $m$ = 0.0693, 1.76 | 2.59, +48% | Context: fitted to natural breaks under irregular waves ($R^2$ = 0.71) |
 | $W/L$ at impact, the turned reef's seven sections | Feddersen et al. (2023), field, 0.38 | 0.242 to 0.276 | Reported: the 3D overturn lies outside the claim |
+| Peel angle, the Surf Ranch pool's own peel, 32 particles per depth with the zone, four sections (one left out, below) | Feddersen et al. (2023), field, 64.5° ± 5° | 59.4°, -5.1° (64.7° at 16 per depth) | Fails: not converged with resolution |
+| Downline velocity, the same ($d$ = 1 m) | Closed form, $c_0 / \sin 64.5°$ = 4.34 m/s ± 10% | 4.28 m/s, -1.4% (-3.0% at 16 per depth) | Passes |
+| $W/L$ at impact, the same | Field, 0.38 | 0.39 (0.32 to 0.43) | Reported: the 3D overturn lies outside the claim |
 
-The turned reef's shoulder reaches the far wall from every section, and its ride is the span: a tank 4 $d$ across gives lower bounds for both. Next to the far wall the crest bends and the crest speed the peel implies falls to 2.7 and 1.7 m/s against 3.6 measured, so the peel there is the wall's. The pool itself peels far more slowly against its crest: Feddersen et al. (2023) report the soliton travelling at 25.5° to the foil's path, which tows at about 7.4 m/s, so the crest meets the bar at about 64.5° and $V_b \approx 1.1\,c_n$, where the tank's contours at 25° give $V_b \approx 2.9\,c_n$.
+The turned reef's shoulder reaches the far wall from every section, and its ride is the span: a tank 4 $d$ across gives lower bounds for both. Next to the far wall the crest bends and the crest speed the peel implies falls to 2.7 and 1.7 m/s against 3.6 measured, so the peel there is the wall's.
+
+The pool itself peels far more slowly against its crest. Feddersen et al. (2023) report the soliton traveling at 25.5° to the foil's path, which tows at about 7.4 m/s, so the crest meets the bar at about 64.5° and $V_b \approx 1.1\,c_n$, where the turned reef's contours at 25° give $V_b \approx 2.9\,c_n$. The same tank with its contours at the pool's 64.5° breaks along the reef at the closed form's speed, within 1.4% at 32 particles per depth, but at too small an angle: 59.4° against 64.5°, down from 64.7° at 16 per depth. At 32 per depth the breaking tracker on one section, $y$ = 1.0 $d$, missed the jet's touchdown and dated the break from the splash-up about 2.4 $\sqrt{d/g}$ late; the frames show it breaking in step with its neighbors, and the judged read leaves it out. Read with it, the angle is 61.0° ([validation/waveQuality/](validation/waveQuality/README.md#the-pools-own-peel-item-16c)).
+
+![The pool's 64.5 degree peel at 32 particles per depth: the tank in plan as the section at y = 1.5 breaks, that section at breaking and touchdown, each section's peel angle and speeds against the closed form with 16 per depth hollow, where and when each section breaks, the overturn at impact, and the readings over their references](examples/breakingWave3D/poolPeel32.png)
 
 - [peelPlan32.mp4](examples/breakingWave3D/peelPlan32.mp4): the turned Surf Ranch run in plan through the peel, the water's height with the crest's face at half height and each section's break point as it breaks, above the section at $y$ = 2 $d$ side on. Not validated past the breaking point.
+- [poolPeel32.mp4](examples/breakingWave3D/poolPeel32.mp4): the pool's 64.5° peel the same way at 32 particles per depth, above the section at $y$ = 1.5 $d$. Not validated past the breaking point.
 
 ### Free surface (Serre-Green-Naghdi)
 
@@ -739,7 +747,9 @@ The δ-SPH validation runs in the tables above (Grilli's breaking point, the Sur
 - [X] Wave inputs for generators: steady waves of any height in any depth, spectra and directional seas, groups with their bound long waves, surf pool firing programs, and measured buoy seas
 - [X] Periodic waves from an absorbing paddle in the SPH tank, with a damping zone and Madsen's second-order stroke, breaking over Blenkinsopp and Chaplin's (2008) reef (`waveMakers.Paddle`, `DampingZone`)
 - [X] Wave quality measures from 2D and 3D runs: peel angle, peel rate, downline velocity, ride, shoulder, vortex ratio and the barrel at jet impact (`waveQuality`)
-- [ ] The Surf Ranch pool's own peel, its crest at about 64.5° to the bar, against the field's peel angle and foil speed (Feddersen et al. 2023)
+- [X] The Surf Ranch pool's own peel, its crest at about 64.5° to the bar, run against the field's peel angle and the closed form's downline velocity (`validation/waveQuality/poolPeel.py`)
+- [ ] A peel angle on the pool's 64.5° reef that converges with resolution and meets the field's (64.7° at 16 particles per depth, 59.4° at 32)
+- [ ] A breaking tracker that registers every section's touchdown; at 32 particles per depth one section took a pocket in the splash-up for it
 - [ ] Replacement values for the `flat` and `medium` rocker presets, which put the deck below the bottom
 - [ ] The board riding the SPH wave: its motion from the water's forces, the water feeling the board
 - [ ] SGN breaking that dissipates as a plunging breaker does on a steep reef, bringing the reef train's reflection and transmission to the flume's

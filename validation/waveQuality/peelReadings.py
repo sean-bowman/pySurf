@@ -7,7 +7,7 @@ its run's own validation status; this script adds none.
 
     oblique     The Surf Ranch profile with straight contours at 30 degrees to the crest, 16
                 particles per depth, a tank 16 h0 across (validation/gpuSph/obliqueReef.py, the
-                record temp/phase3/obliqueReef_wide16.json). The peel from the sections' break
+                record validation/waveQuality/obliqueReef_wide16.json). The peel from the sections' break
                 points, the crest taken as straight along y, against the closed form for an endless
                 oblique reef: the break point stays at one place in a pattern that travels along the
                 contours, so V_b = c0 / sin 30 = 2 c0 and alpha = 30 degrees. The section at y = -3
@@ -329,7 +329,7 @@ def readOverturn2d() -> dict:
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description = 'Wave quality read from runs already made.')
     parser.add_argument('reading', choices = ('oblique', 'shoal', 'overturn2d'))
-    parser.add_argument('--record', default = str(root / 'temp' / 'phase3' / 'obliqueReef_wide16.json'))
+    parser.add_argument('--record', default = str(here / 'obliqueReef_wide16.json'))
     parser.add_argument('--frames', default = 'D:/pySurfRuns/surfRanch32')
     arguments = parser.parse_args()
     if arguments.reading == 'oblique':
