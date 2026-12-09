@@ -451,6 +451,9 @@ The pool itself peels far more slowly against its crest. Feddersen et al. (2023)
 
 - [peelPlan32.mp4](examples/breakingWave3D/peelPlan32.mp4): the turned Surf Ranch run in plan through the peel, the water's height with the crest's face at half height and each section's break point as it breaks, above the section at $y$ = 2 $d$ side on. Not validated past the breaking point.
 - [poolPeel32.mp4](examples/breakingWave3D/poolPeel32.mp4): the pool's 64.5° peel the same way at 32 particles per depth, above the section at $y$ = 1.5 $d$. Not validated past the breaking point.
+- [poolPeelParticles32.mp4](examples/breakingWave3D/poolPeelParticles32.mp4): the pool's whole peel, from 20.5 $\sqrt{d/g}$, before the first break at 21.7, to the run's end at 29.6, the camera following the crest shoreward from the side the break runs toward, 5 $d$ back and 17° up. Drawn as the particles, each a shaded disc colored by speed ([tools/rendering/](tools/rendering/particleSplat.py)); the crest zone's split particles are the smaller discs.
+- [poolPeelSurface32.mp4](examples/breakingWave3D/poolPeelSurface32.mp4): the same frames and camera drawn as the reconstructed surface with spray, foam and bubbles.
+- [poolPeelFade32.mp4](examples/breakingWave3D/poolPeelFade32.mp4): the particles fading into the surface between 22.8 and 23.8 $\sqrt{d/g}$, as the first tubes form; both renditions come from the same camera, so they line up pixel for pixel. Not validated past the breaking point; the whitewater is a look.
 
 ### Free surface (Serre-Green-Naghdi)
 
@@ -623,7 +626,7 @@ repo_root/
 │   ├── reefOverturn/                A reef overturn at jet impact
 │   └── openFoam/                    OpenFOAM guide and breaking-wave cases (cross-checks)
 ├── tests/                           pytest suite; `-m slow` runs the validation cases
-├── tools/rendering/                 Saved frames drawn as a water surface with spray, foam and bubbles, to mp4 or stills, or meshed to .glb, .ply, .obj or .stl (GPU)
+├── tools/rendering/                 Saved frames drawn as a water surface with spray, foam and bubbles or as the particles, to mp4 or stills, crossfaded between the two, or meshed to .glb, .ply, .obj or .stl (GPU)
 ├── validation/gpuSph/               The δ-SPH breaking-wave model's validation runs (GPU hours each), their references, DualSPHysics's cross-check runs and the results
 ├── validation/board/                The reference thruster's fins measured: the template and placement the fins are calibrated to
 ├── validation/overturning/          The boundary element model's runs outside the suite: the smoothing diagnostic and the steep reef face
@@ -704,7 +707,7 @@ The suite runs headless and needs no install: `pyproject.toml` puts `src/` on th
 - `BreakingWave3D`: its build, and a short GPU run against the exact solitary wave, with and without the crest zone;
 - the energy budget: closure on both backends, the device's budget against the array solver's, and the device step bit for bit with the budget on and off;
 - sorting: the key against the hash grid's cell order, sorted runs against unsorted ones on both backends, and a checkpointed run that sorts;
-- rendering: the water surface against one particle's level sphere, a flat slab and two exact solitary waves, one setting the normals' width and one held out; the surface's mesh against the same cases, closed and holding the particles' volume, and its still against the ray-marched drawing; the whitewater's potentials, classes, motion, spawning and splats against closed forms and symmetry.
+- rendering: the water surface against one particle's level sphere, a flat slab and two exact solitary waves, one setting the normals' width and one held out; the surface's mesh against the same cases, closed and holding the particles' volume, and its still against the ray-marched drawing; the whitewater's potentials, classes, motion, spawning and splats against closed forms and symmetry; the particle drawing's discs where the surface's camera ray meets each particle and at its projected size, the nearer particle owning shared pixels, the camera track and the crossfade's blend.
 
 The δ-SPH validation runs in the tables above (Grilli's breaking point, the Surf Ranch overturn, Mostert and Deike's energy loss and its budget, Guyenne and Grilli's ridge, the oblique reef, the Oregon State reef flat and the cavity cross-check) take 1 to 32 GPU hours each and run outside the suite, from the scripts in [validation/gpuSph/](validation/gpuSph/README.md), each with its criteria and recorded result.
 
