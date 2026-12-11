@@ -9,10 +9,10 @@ sent back by the far wall stood for a long time.
 
 Reference: linear theory. The wave keeps its height and its period 2 pi / sqrt(g k tanh kd), and the
 scheme's viscosity lowers the height. At this height the period is 0.13 percent shorter than linear
-theory's, by Tadjbakhsh and Keller's (1960) third-order standing wave (`finiteHeightPeriod`). Their
-formula is written from memory, the paper not having been read; it gives the deep-water limit, a
-frequency lower by (ka)^2 / 8, and changes sign at kd = 1.06, the frequency rising with height in
-shallower water as their abstract says.
+theory's, by Tadjbakhsh and Keller's (1960) third-order standing wave (`finiteHeightPeriod`, their
+eqs. 35 and 42, ka from the amplitude of the linear surface, half the crest-to-trough height). The
+frequency falls with height in deep water, by (ka)^2 / 8 (their eq. 47), and rises in water shallower
+than kd = 1.06.
 
 Forms, each changing one part of the δ-SPH scheme of the breaking runs:
 
@@ -57,7 +57,7 @@ forms = {'base': {}, 'noCorrection': {'continuityCorrection': False}, 'noLimiter
 
 def finiteHeightPeriod(kd: float, steepness: float) -> float:
 
-    '''A standing wave's period over linear theory's, to second order in its steepness ka (Tadjbakhsh and Keller 1960).'''
+    '''A standing wave's period over linear theory's, to second order in its steepness ka (Tadjbakhsh and Keller 1960, eqs. 35 and 42).'''
 
     frequency = math.sqrt(math.tanh(kd))
     correction = (9.0 * frequency**-7 - 12.0 * frequency**-3 - 3.0 * frequency - 2.0 * frequency**5) / 32.0

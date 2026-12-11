@@ -31,6 +31,9 @@ Five sources from graphics SPH, set against pySurf's SPH scheme, with the DOIs o
     - [Enhancing Active Wave Absorption in RANS Models](#enhancing-active-wave-absorption-in-rans-models)
     - [DualSPHysics: From Fluid Dynamics to Multiphysics Problems](#dualsphysics-from-fluid-dynamics-to-multiphysics-problems)
     - [Analytical Prediction of Reflection Coefficients for Wave Absorbing Layers in Flow Simulations of Regular Free-Surface Waves](#analytical-prediction-of-reflection-coefficients-for-wave-absorbing-layers-in-flow-simulations-of-regular-free-surface-waves)
+    - [Review of Multidirectional Active Wave Absorption Methods](#review-of-multidirectional-active-wave-absorption-methods)
+    - [Standing Surface Waves of Finite Amplitude](#standing-surface-waves-of-finite-amplitude)
+    - [Long-Crested Wave Generation and Absorption for SPH-Based DualSPHysics Model](#long-crested-wave-generation-and-absorption-for-sph-based-dualsphysics-model)
   - [References these sources lead to](#references-these-sources-lead-to)
   - [DOIs of references pySurf cites](#dois-of-references-pysurf-cites)
   - [Copies to procure](#copies-to-procure)
@@ -296,6 +299,41 @@ Five sources from graphics SPH, set against pySurf's SPH scheme, with the DOIs o
   - Forcing the vertical velocity past the best strength draws a net flow of water into the zone, which the theory leaves out; forcing only the horizontal velocity matched it throughout.
   - The strength should be set for each wave; a default one can reflect much of it.
 
+### Review of Multidirectional Active Wave Absorption Methods
+
+- **URL:** [https://doi.org/10.1061/(ASCE)0733-950X(2000)126:2(88)](https://doi.org/10.1061/(ASCE)0733-950X(2000)126:2(88)) (Schäffer & Klopman, J. Waterway, Port, Coastal, Ocean Eng. 126(2), 88-97, 2000; docs/papers/schaffer2000.pdf)
+- **Accessed:** 2026-12-06
+- **Relevance:** The source of the long-wave absorption law the absorbing `Paddle` uses (roadmap item 18c).
+- **Key findings:**
+  - For a piston with a gauge on its front, long-wave absorption is U(t) = -sqrt(g / h) ζ(t), the paddle position X positive against the waves absorbed (eq. 1). Its integral, the position (eq. 2), drifts with any mean in ζ, so a working paddle is pulled back to zero on a time scale between saturation and the lowest wave it must absorb. The paper treats the piston only and gives no gain for a flap.
+  - A paddle that generates and absorbs at once subtracts its expected surface, the target, from the measured one.
+  - At a piston's face the evanescent modes reach about half the progressive amplitude at 0.86 Hz in 1.0 m of water (kd 2.99), which turns the phase by 27 degrees; an otherwise perfect system then absorbs "about 75%" "in terms of wave weight", a term the paper does not define. Cross-check, not validation: `waveMakers.nearField` gives 0.449 of the progressive amplitude there (24 degrees), and the balance in `absorptionReflection` sends back 24 percent of the amplitude for an evanescent share of 0.5, which matches the 75 percent read as amplitude.
+  - A gauge moving with the paddle reads a nearly Lagrangian surface, so linear theory holds further; the evanescent modes matter for gauges near the paddle and for short waves.
+  - Toward nonlinear absorption they propose linear absorption beside second-order generation of the bound subharmonics, since the long waves to be absorbed are free.
+
+### Standing Surface Waves of Finite Amplitude
+
+- **URL:** [https://doi.org/10.1017/S0022112060000724](https://doi.org/10.1017/S0022112060000724) (Tadjbakhsh & Keller, J. Fluid Mech. 8(3), 442-451, 1960; docs/papers/tadjbakhsh1960.pdf)
+- **Accessed:** 2026-12-06
+- **Relevance:** The finite-height period of the standing wave in `validation/waveMaker/standingWave.py` (item 18c).
+- **Key findings:**
+  - The frequency is ω = ω0 + ε² ω2 / 2 + O(ε³) (eq. 42) in units of sqrt(g k), with ω0² = tanh kd and ω2 = (9 ω0^-7 - 12 ω0^-3 - 3 ω0 - 2 ω0^5) / 32 (eq. 35); ε = ka, a the amplitude of the linear surface a sin t cos x (eqs. 8 and 11). `finiteHeightPeriod` is this formula.
+  - ω2 vanishes at ω0 ≈ 0.89, kd ≈ 1.07 (the exact root is 1.058). In deeper water the frequency falls with height, in shallower water it rises; in deep water ω = 1 - ε² / 8 (eq. 47), Penney and Price's (1952) result.
+  - The solution is not unique where a spatial harmonic's linear frequency is a whole multiple of the fundamental's, n tanh(n kd) / tanh kd = m² (eq. 10).
+  - Surface, potential and pressure to third order: the profile at the instant of rest (eq. 44), its highest point (eq. 45) and the pressure on a wall (eq. 48).
+
+### Long-Crested Wave Generation and Absorption for SPH-Based DualSPHysics Model
+
+- **URL:** [https://doi.org/10.1016/j.coastaleng.2017.06.004](https://doi.org/10.1016/j.coastaleng.2017.06.004) (Altomare et al., Coastal Eng. 127, 37-54, 2017; docs/papers/altomare2017.pdf)
+- **Accessed:** 2026-12-06
+- **Relevance:** Generation and absorption at a piston in DualSPHysics, the counterpart of item 18's paddle, Madsen's stroke and damping zone.
+- **Key findings:**
+  - Madsen's (1971) second-order piston motion, e(t) = (S0 / 2) sin(ωt + δ) + (H² / 32d)(3 cosh kd / sinh³ kd - 2 / m1) sin(2ωt + 2δ) with m1 = H / S0 (eqs. 8 and 9), used while H L² / d³ < 8π² / 3. It equals `waveMakers.madsenStroke` (n m1 = tanh kd), under the same limit.
+  - Active absorption by Schäffer and Klopman's long-wave law, the surface read 4 h from the paddle (5 to 10 h absorbed about as well), the position integrated by the trapezoidal rule (eq. 16), and a drift correction that eases the paddle back once it reaches 80 percent of its stroke. As printed, eqs. 12 to 15 (U_C = U_I - U_R, U_R = sqrt(g / d)(η_I - η_SPH)) give the correction the opposite sign to Schäffer and Klopman's eq. 1 and to Domínguez et al.'s (2022) eq. 45; pySurf follows those two.
+  - The damping zone scales each particle's velocity by 1 - dt β ((x - x0) / (x1 - x0))², β = 10, over about one wavelength (after Lind et al. 2012). It reflected 12.2 and 7.9 percent of the two regular waves, a 1:10 and 1:11 beach 11.4 and 8.4 (table 3). For those settings `dampingReflection`, which damps the horizontal velocity alone where they damp the whole velocity, gives 2.5 and 5.1 percent; with the beach reading within a percent of the zone, the measurement does not separate the zone from the rest of the tank.
+  - Irregular waves carry second-order bound long waves after Barthel et al. (1983); the paper names the method without its equations.
+  - Resolution: H / dp above 10 recommended; the runs use H / dp 21.4 and h / dp 1.7.
+
 ## References these sources lead to
 
 None of these is cited in pySurf yet. "Addresses" names the pySurf limit or option each bears on.
@@ -435,9 +473,9 @@ No legal open copy of these was found when checked (2026-11-21 and 2026-11-22).
 - [X] `10.1103/PhysRevE.93.053113`: Marrone et al. (2016), single-phase against two-phase energy; item 9
 - [X] `10.1038/351469a0`: Lamarre & Melville (1991), air entrainment and dissipation; item 9
 - [X] `10.1016/j.apor.2014.12.003`: Ren et al. (2015), floating box in waves; item 11
-- [ ] `10.1061/(ASCE)0733-950X(2000)126:2(88)`: Schäffer & Klopman (2000), active absorption review; item 18
-- [ ] `10.1016/j.coastaleng.2017.06.004`: Altomare et al. (2017), wave generation and absorption in DualSPHysics; item 18
-- [ ] `10.1017/S0022112060000724`: Tadjbakhsh & Keller (1960), standing waves of finite amplitude; item 18
+- [X] `10.1061/(ASCE)0733-950X(2000)126:2(88)`: Schäffer & Klopman (2000), active absorption review; item 18
+- [X] `10.1016/j.coastaleng.2017.06.004`: Altomare et al. (2017), wave generation and absorption in DualSPHysics; item 18
+- [X] `10.1017/S0022112060000724`: Tadjbakhsh & Keller (1960), standing waves of finite amplitude; item 18
 
 **Other leads:**
 
