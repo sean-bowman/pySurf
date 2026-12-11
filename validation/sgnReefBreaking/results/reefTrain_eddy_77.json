@@ -1,0 +1,33 @@
+{
+ "variant": "eddy",
+ "crestDepth_mm": 77,
+ "settings": {
+  "breakingModel": "eddyViscosity"
+ },
+ "cellsPerDepth": 40,
+ "heightScale": 1.0,
+ "incidentHeight": 0.06776914940953639,
+ "Kr": 0.25119049808337196,
+ "Kt": 1.0619426017088247,
+ "dissipated": -0.19081875565148,
+ "flumeKr": 0.161,
+ "flumeKt": 0.653,
+ "flumeDissipated": 0.54767,
+ "events": [
+  [
+   "start",
+   19.06817793861243,
+   0.06133187915979832,
+   0.08129158089496535,
+   0.09601786309187021
+  ],
+  [
+   "start",
+   20.73255350090668,
+   0.06133187915979832,
+   0.08129158089496535,
+   0.09598263741159241
+  ]
+ ],
+ "wallClockSeconds": 78.5864268001169
+}

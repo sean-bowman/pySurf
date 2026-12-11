@@ -59,6 +59,48 @@ breaking by the same tests, so several waves can break at once.
 The dispersive part is also off in water shallower than `dispersiveDepth` and in dry cells, where
 it would act on a sheet a few cells thick at the waterline.
 
+`breakingModel = 'eddyViscosity'` replaces the switch with the eddy viscosity of Kennedy et al.
+(2000): dispersion stays on, and the discharge gains (nu q_x)_x, with
+
+    nu = B delta_b^2 h eta_t,   B = 0, eta_t / eta_t* - 1 or 1 as eta_t sits below eta_t*,
+                                between eta_t* and 2 eta_t*, or above
+
+eta_t = -q_x the rate the surface rises, delta_b = 1.2, and the threshold eta_t* falling from
+0.65 sqrt(g h) at the start of a breaking event to 0.15 sqrt(g h) over T* = 5 sqrt(h / g) of its
+age, h the still water depth; nu passes a three-point filter. An event is a tracked front, started
+when the largest eta_t over its face first passes 0.65 sqrt(g h), and the aged threshold holds within
+its zone; elsewhere the threshold is the onset value. Kennedy et al. set these values for their own
+Boussinesq equations against plane-slope surf zones and say none is universal. `breakingModel =
+'both'` keeps the switch and adds the term, its events the switch's fronts. The term is explicit, so
+the time step also keeps 0.4 dx^2 / nu.
+
+`breakingModel = 'turbulentKineticEnergy'` is the closure of Kazolea and Ricchiuto (2018), after
+Nwogu (1996) and Zhang et al. (2014): dispersion stays on, and an eddy viscosity nu_t = C_nu sqrt(k)
+l_t, C_nu = 0.09^(1/4) and l_t = kappa h, comes from a depth-averaged turbulent kinetic energy
+
+    (h k)_t + (h u k)_x = h sigma nu_t k_xx + h P - h C_D k^(3/2) / l_t,   C_D = C_nu^3
+    P = B l_t^2 |u_z^s|^3 / sqrt(C_D),   u_z^s = -eta u_xx - (d u)_xx
+
+with u_z^s the vertical shear at the surface, eta the surface elevation, d the still water depth,
+and B = 1 in breaking regions. A cell is flagged when |eta_t| >= gamma sqrt(g h) or its surface
+slope passes tan(phi_c); runs of flagged cells are grouped, each group widened to 2.5 roller lengths
+about its crest and trough (the roller 2.9 times their height, as Bacigaluppi et al. 2019 implement
+it) or dropped if its bore Froude number is under the termination value, and a group flagged by
+the slope alone is a hydraulic jump, which takes its own kappa and sigma. The momentum balance
+gains (nu_t h u_x)_x. Kazolea and Ricchiuto set kappa and sigma per case and call kappa case
+dependent; the defaults are their values for a reef in Oregon State University's flume (gamma 0.6,
+phi_c 30 degrees, kappa 0.75, sigma 0.8; a jump 1.5 and 15.5). After each step k is carried as h k
+by upwind fluxes on the face discharge, then its destruction and diffusion are taken implicitly,
+and the momentum term is taken implicitly in u; they use a third-order transport and relaxation
+sweeps.
+
+Neither closure is validated, and the switch stays the default. With their published values, run
+against Blenkinsopp and Chaplin's (2008) reef flume and Quiroga and Cheung's (2013) reef in Oregon
+State University's flume (validation/sgnReefBreaking), the eddy viscosity never starts on the reef
+face and blows up on the Oregon State reef; the turbulent kinetic energy closure brings the
+reflection nearer the flume's than the switch does but dissipates too much, and stands the bore
+over the Oregon State reef flat 25 to 40 percent high.
+
 The bed's friction is off by default. `bedFriction = 'manning'` puts tau_b / rho = g n^2 |u| u /
 h^(1/3) on the depth-averaged velocity; `bedFriction = 'smooth'` puts tau_b / rho = (f / 8) |u| u
 with the Darcy factor of a hydrodynamically smooth wide channel, laminar (f = 96 / Re, the sheet's
@@ -94,6 +136,10 @@ Haaland, S.E. (1983) -- Simple and explicit formulas for the friction factor in 
     J. Fluids Eng. 105(1), 89-90.
 Chow, V.T. (1959) -- Open-Channel Hydraulics, McGraw-Hill: the laminar factor of a wide channel and
     Manning's n.
+Kazolea, M. & Ricchiuto, M. (2018) -- On wave breaking for Boussinesq-type models, Ocean
+    Modelling 123, 16-39: the turbulent kinetic energy closure and its values for each benchmark.
+Bacigaluppi, P., Ricchiuto, M. & Bonneton, P. (2019) -- Implementation and evaluation of breaking
+    detection criteria for a hybrid Boussinesq model, Water Waves 2, 207-241.
 Sharma, J.N. & Dean, R.G. (1981) -- Second-order directional seas and associated wave forces, Soc.
     Petrol. Eng. J. 21, 129-140.
 Jacobsen, N.G., Fuhrman, D.R. & Fredsoe, J. (2012) -- A wave generation toolbox for the open-source
@@ -191,6 +237,31 @@ class SgnConfig:
         Roller length over wave height, l_r / H; Haller and Catalan (2010) measured 2.9
     breakingZone : float
         Width of the zone without dispersion, in roller lengths; Tissier et al. (2012) use 2.5
+    breakingModel : str
+        'switch' (Tissier et al. 2012), 'eddyViscosity' (Kennedy et al. 2000), 'both', or
+        'turbulentKineticEnergy' (Kazolea and Ricchiuto 2018)
+    eddyMixingLength : float
+        Kennedy et al.'s mixing length coefficient delta_b [-]; they use 1.2
+    eddyOnset, eddyTerminal : float
+        Their breaking threshold eta_t* at the start of an event and after T*, over sqrt(g h) [-];
+        they use 0.65 and 0.15
+    eddyTransition : float
+        Their T*, over sqrt(h / g) [-]; they use 5
+    tkeLength, tkeDiffusion : float
+        Kazolea and Ricchiuto's kappa (l_t = kappa h) and sigma for moving breakers [-]; 0.75 and
+        0.8 on their reef
+    tkeJumpLength, tkeJumpDiffusion : float
+        kappa and sigma where a hydraulic jump is flagged [-]; 1.5 and 15.5 on their reef
+    tkeOnsetRate : float
+        gamma of the surface variation criterion |eta_t| >= gamma sqrt(g h) [-]; 0.6 on their reef
+    tkeSlopeAngle : float
+        phi_c of the slope criterion [deg]; 30 on their reef
+    tkeConstant : float
+        C_nu [-], 0.09^(1/4)
+    tkeShallowWater : bool
+        With the turbulent kinetic energy closure, also switch dispersion off in its breaking
+        regions, so the front is carried as a shallow-water bore as the switch carries it; pySurf's
+        combination, not Kazolea and Ricchiuto's
     dispersionAlpha : float
         Dispersion parameter alpha; 1 is the original equations, 1.159 the improved dispersion of
         Bonneton et al. (2011)
@@ -224,6 +295,19 @@ class SgnConfig:
     terminationFroude: float = 1.3
     rollerLength: float = 2.9
     breakingZone: float = 2.5
+    breakingModel: str = 'switch'
+    eddyMixingLength: float = 1.2
+    eddyOnset: float = 0.65
+    eddyTerminal: float = 0.15
+    eddyTransition: float = 5.0
+    tkeLength: float = 0.75
+    tkeDiffusion: float = 0.8
+    tkeJumpLength: float = 1.5
+    tkeJumpDiffusion: float = 15.5
+    tkeOnsetRate: float = 0.6
+    tkeSlopeAngle: float = 30.0
+    tkeConstant: float = 0.09**0.25
+    tkeShallowWater: bool = False
     dispersionAlpha: float = 1.0
     frontMinHeight: float = 0.0
     spongeLeft: float = 0.0
@@ -236,6 +320,7 @@ class SgnConfig:
     kinematicViscosity: float = constants.freshwaterKinematicViscosity
 
 bedFrictionLaws = ('none', 'manning', 'smooth')
+breakingModels = ('switch', 'eddyViscosity', 'both', 'turbulentKineticEnergy')
 
 #----------------------------------------------------------------------#
 # -- Hyperbolic Part: Shallow-Water Finite Volumes -- #
@@ -504,6 +589,190 @@ def boreFroudeNumber(depthBehind: float, depthAhead: float) -> float:
         return math.inf
 
     return math.sqrt(((2.0 * depthBehind / depthAhead + 1.0)**2 - 1.0) / 8.0)
+
+def surfaceRiseRate(depth: np.ndarray, discharge: np.ndarray, cellSize: float, dryDepth: float) -> np.ndarray:
+
+    '''
+
+    eta_t = -q_x [m/s] by central differences in wet cells with wet neighbors, zero elsewhere.
+
+    '''
+
+    rate = np.zeros_like(depth)
+    wet = depth > dryDepth
+    inner = wet[1:-1] & wet[:-2] & wet[2:]
+    rate[1:-1] = np.where(inner, -(discharge[2:] - discharge[:-2]) / (2.0 * cellSize), 0.0)
+
+    return rate
+
+def eddyViscosity(depth: np.ndarray, riseRate: np.ndarray, threshold: np.ndarray, mixingLength: float) -> np.ndarray:
+
+    '''
+
+    Kennedy et al.'s (2000) breaking viscosity nu = B delta_b^2 h eta_t [m^2/s], with B ramping from
+    0 at eta_t = eta_t* to 1 at 2 eta_t*, then smoothed by a three-point filter.
+
+    Parameters:
+    -----------
+    depth : np.ndarray
+        Water depth h [m]
+    riseRate : np.ndarray
+        eta_t [m/s]
+    threshold : np.ndarray
+        eta_t* [m/s] at each cell
+    mixingLength : float
+        delta_b [-]
+
+    Returns:
+    --------
+    np.ndarray : nu [m^2/s]
+
+    '''
+
+    ratio = np.where(threshold > 0.0, riseRate / np.where(threshold > 0.0, threshold, 1.0), 0.0)
+    ramp = np.clip(ratio - 1.0, 0.0, 1.0)
+    viscosity = ramp * mixingLength**2 * depth * np.maximum(riseRate, 0.0)
+    smoothed = viscosity.copy()
+    smoothed[1:-1] = 0.25 * viscosity[:-2] + 0.5 * viscosity[1:-1] + 0.25 * viscosity[2:]
+
+    return smoothed
+
+def eddyDiffusionRate(depth: np.ndarray, discharge: np.ndarray, viscosity: np.ndarray, cellSize: float,
+                      dryDepth: float) -> np.ndarray:
+
+    '''
+
+    (nu q_x)_x [m^2/s^2] in flux form: nu averaged to each face between two wet cells, no flux
+    through a face with a dry cell on either side or through the end walls.
+
+    '''
+
+    wet = depth > dryDepth
+    faceViscosity = 0.5 * (viscosity[:-1] + viscosity[1:])
+    flux = np.where(wet[:-1] & wet[1:], faceViscosity * (discharge[1:] - discharge[:-1]) / cellSize, 0.0)
+    rate = np.zeros_like(discharge)
+    rate[:-1] += flux / cellSize
+    rate[1:] -= flux / cellSize
+
+    return np.where(wet, rate, 0.0)
+
+def surfaceSlope(surface: np.ndarray, wet: np.ndarray, cellSize: float) -> np.ndarray:
+
+    '''
+
+    |eta_x| [-] at each wet cell with wet neighbors: the largest of the central and the two
+    one-sided differences (Bacigaluppi et al. 2019), zero elsewhere.
+
+    '''
+
+    slope = np.zeros_like(surface)
+    inner = wet[1:-1] & wet[:-2] & wet[2:]
+    central = np.abs(surface[2:] - surface[:-2]) / (2.0 * cellSize)
+    behind = np.abs(surface[1:-1] - surface[:-2]) / cellSize
+    ahead = np.abs(surface[2:] - surface[1:-1]) / cellSize
+    slope[1:-1] = np.where(inner, np.maximum(central, np.maximum(behind, ahead)), 0.0)
+
+    return slope
+
+def breakingRegions(x: np.ndarray, surface: np.ndarray, depth: np.ndarray, discharge: np.ndarray,
+                    riseRate: np.ndarray, wet: np.ndarray, config: 'SgnConfig', minimumHeight: float) -> list[dict]:
+
+    '''
+
+    Breaking regions by Kazolea and Ricchiuto's (2018) criteria. A wet cell is flagged when |eta_t|
+    >= gamma sqrt(g h) or |eta_x| >= tan(phi_c); each run of flagged cells is a group, whose crest
+    and trough are its highest and lowest surface. A group is kept if its crest-to-trough height
+    passes `minimumHeight`, its bore Froude number from the depths at the crest and trough passes the
+    termination value, and its trough lies ahead of its crest in the direction it travels (the wave
+    speed (q_crest - q_trough) / (eta_crest - eta_trough) taken for that direction), so the falling
+    back of a wave is not taken for a breaker. A kept group's region is 2.5 roller lengths wide about
+    the midpoint of its crest and trough, the roller 2.9 times their height (Bacigaluppi et al. 2019),
+    and at least the group itself. A group flagged by the slope alone is a hydraulic jump.
+
+    Returns:
+    --------
+    list[dict] : for each region, 'cells' (boolean mask), 'jump' (bool), 'x' (steepest point [m]),
+        'height' [m] and 'froude'
+
+    '''
+
+    gravity = config.gravity
+    moving = wet & (np.abs(riseRate) >= config.tkeOnsetRate * np.sqrt(gravity * depth))
+    steep = surfaceSlope(surface, wet, x[1] - x[0]) >= math.tan(math.radians(config.tkeSlopeAngle))
+    flagged = moving | steep
+    regions = []
+    if not np.any(flagged):
+        return regions
+    edges = np.diff(np.concatenate([[0], flagged.astype(int), [0]]))
+    starts, ends = np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)
+    for first, last in zip(starts, ends):
+        group = slice(first, last)
+        crest = first + int(np.argmax(surface[group]))
+        trough = first + int(np.argmin(surface[group]))
+        height = float(surface[crest] - surface[trough])
+        if height < minimumHeight or crest == trough:
+            continue
+        froude = boreFroudeNumber(float(depth[crest]), float(depth[trough]))
+        if froude < config.terminationFroude:
+            continue
+        speed = (discharge[crest] - discharge[trough]) / height
+        if speed * (x[trough] - x[crest]) <= 0.0:
+            continue
+        roller = config.rollerLength * height
+        middle = 0.5 * (x[crest] + x[trough])
+        cells = np.abs(x - middle) <= 0.5 * config.breakingZone * roller
+        cells[group] = True
+        steepest = first + int(np.argmax(np.abs(np.gradient(surface[group])))) if last - first > 1 else first
+        regions.append({'cells': cells & wet, 'jump': not bool(np.any(moving[group])), 'x': float(x[steepest]),
+                        'height': height, 'froude': froude})
+
+    return regions
+
+def surfaceShear(surface: np.ndarray, velocity: np.ndarray, stillDepth: np.ndarray, stillWaterLevel: float,
+                 wet: np.ndarray, cellSize: float) -> np.ndarray:
+
+    '''
+
+    The vertical shear of the velocity at the surface the SGN profile gives, u_z^s = -eta u_xx -
+    (d u)_xx [1/s] (Kazolea and Ricchiuto 2018, eq. 22), by central differences in wet cells with wet
+    neighbors; zero elsewhere.
+
+    '''
+
+    shear = np.zeros_like(surface)
+    inner = wet[1:-1] & wet[:-2] & wet[2:]
+    eta = surface - stillWaterLevel
+    flux = stillDepth * velocity
+    secondVelocity = (velocity[2:] - 2.0 * velocity[1:-1] + velocity[:-2]) / cellSize**2
+    secondFlux = (flux[2:] - 2.0 * flux[1:-1] + flux[:-2]) / cellSize**2
+    shear[1:-1] = np.where(inner, -eta[1:-1] * secondVelocity - secondFlux, 0.0)
+
+    return shear
+
+def implicitMomentumDiffusion(depth: np.ndarray, velocity: np.ndarray, viscosity: np.ndarray, timeStep: float,
+                              cellSize: float, dryDepth: float) -> np.ndarray:
+
+    '''
+
+    Velocity after the step h (u - u*) / dt = (nu h u_x)_x [m/s], implicit in u: one tridiagonal
+    solve, nu h averaged to each face between two wet cells, no flux through a face with a dry cell
+    or through the end walls, so the step keeps sum(h u).
+
+    '''
+
+    wet = depth > dryDepth
+    face = np.where(wet[:-1] & wet[1:], 0.5 * (viscosity[:-1] * depth[:-1] + viscosity[1:] * depth[1:]), 0.0)
+    coefficient = timeStep * face / cellSize**2
+    diagonal = np.where(wet, depth, 1.0).copy()
+    diagonal[:-1] += coefficient
+    diagonal[1:] += coefficient
+    banded = np.zeros((3, depth.size))
+    banded[0, 1:] = -coefficient
+    banded[1] = diagonal
+    banded[2, :-1] = -coefficient
+    rightHandSide = np.where(wet, depth * velocity, 0.0)
+
+    return np.where(wet, solve_banded((1, 1), banded, rightHandSide), 0.0)
 
 #----------------------------------------------------------------------#
 # -- Bed Friction -- #
@@ -873,6 +1142,9 @@ class SgnSolver:
         if config.bedFriction == 'smooth' and config.kinematicViscosity <= 0.0:
             raise InvalidInputError('Smooth-bed friction needs a positive viscosity.',
                                     parameterName = 'kinematicViscosity', value = config.kinematicViscosity)
+        if config.breakingModel not in breakingModels:
+            raise InvalidInputError(f'The breaking model must be one of {", ".join(breakingModels)}.',
+                                    parameterName = 'breakingModel', value = config.breakingModel)
 
         self.bathymetry = bathymetry
         self.config = config
@@ -891,6 +1163,13 @@ class SgnSolver:
         self.front: WaveFront | None = None
         self.breakingZone = np.zeros(cells, dtype = bool)
         self.breakingFronts: list[BreakingFront] = []
+        # Kennedy et al.'s breaking viscosity, or Kazolea and Ricchiuto's, fixed through each step [m^2/s]
+        self.eddyViscosity = np.zeros(cells)
+        # Kazolea and Ricchiuto's turbulent kinetic energy [m^2/s^2], breaking regions and jumps
+        self.turbulentEnergy = np.zeros(cells)
+        self.productionZone = np.zeros(cells, dtype = bool)
+        self.jumpZone = np.zeros(cells, dtype = bool)
+        self.breakingRegions: list[dict] = []
         # Fronts that started breaking in the last step, (x [m], still water depth [m], front height
         # [m]), and that stopped, (x [m], still water depth [m], bore Froude number)
         self.startedFronts: list[tuple[float, float, float]] = []
@@ -1016,6 +1295,9 @@ class SgnSolver:
             phi = dispersiveAcceleration(depth, velocity, self.bed, self.cellSize, config.gravity,
                                          active & wet, config.dispersionAlpha)
             dischargeRate = dischargeRate + depth * phi
+        if config.breakingModel in ('eddyViscosity', 'both') and np.any(self.eddyViscosity > 0.0):
+            dischargeRate = dischargeRate + eddyDiffusionRate(depth, discharge, self.eddyViscosity, self.cellSize,
+                                                              config.dryDepth)
         if self.source is not None:
             depthRate = depthRate + self.source.rate(self.x, time)
         if config.spongeRate > 0.0:
@@ -1071,11 +1353,25 @@ class SgnSolver:
         dispersion, has nothing to switch back to and keeps breaking. A new front starts breaking
         when it is steeper than the breaking angle and strong enough to pass the termination test.
 
+        With Kennedy et al.'s (2000) eddy viscosity alone, a front starts breaking when the largest
+        rate its face rises at first passes their onset threshold, and keeps breaking while it is
+        found again: their closure has no termination, its viscosity falling to zero once the face
+        rises slower than the aged threshold. Every cell's threshold is the onset value but within
+        a breaking front's zone, where it is the value for the front's age; the threshold's depth is
+        the still water depth, or the water's where the beach stands above still water.
+
         '''
 
         config = self.config
+        model = config.breakingModel
         wet, surface, x = self.wet, self.surface, self.x
+        if model == 'turbulentKineticEnergy':
+            self._updateTurbulentRegions(wet, surface)
+            return
         fronts = self._detectFronts(wet, surface)
+        thresholdDepth = np.maximum(self.stillDepth, self.depth)
+        riseRate = (surfaceRiseRate(self.depth, self.discharge, self.cellSize, config.dryDepth)
+                    if model != 'switch' else None)
         previous = self.breakingFronts
         current, started, stopped = [], [], []
         heights = [surface[front.crestIndex] - surface[front.troughIndex] for front in fronts]
@@ -1103,21 +1399,40 @@ class SgnSolver:
                 old = owner[index]
                 nextCell = min(front.troughIndex + 1, len(wet) - 1)
                 weakSince = None
-                if wet[nextCell] and stillDepth > config.dispersiveDepth and froude < config.terminationFroude:
+                if (model != 'eddyViscosity' and wet[nextCell] and stillDepth > config.dispersiveDepth
+                        and froude < config.terminationFroude):
                     weakSince = old.weakSince if old.weakSince is not None else self.time
                     if self.time - weakSince >= 5.0 * math.sqrt(stillDepth / config.gravity):
                         stopped.append((steepestX, stillDepth, froude))
                         continue
                 current.append(BreakingFront(x = steepestX, halfWidth = halfWidth, started = old.started,
                                              weakSince = weakSince))
-            elif front.angle >= config.breakingAngle and froude >= config.terminationFroude:
-                current.append(BreakingFront(x = steepestX, halfWidth = halfWidth, started = self.time))
-                started.append((steepestX, stillDepth, float(heights[index])))
+            else:
+                if model == 'eddyViscosity':
+                    face = slice(front.crestIndex, front.troughIndex + 1)
+                    onset = config.eddyOnset * math.sqrt(config.gravity * float(thresholdDepth[front.crestIndex]))
+                    begins = float(np.max(riseRate[face])) >= onset
+                else:
+                    begins = front.angle >= config.breakingAngle and froude >= config.terminationFroude
+                if begins:
+                    current.append(BreakingFront(x = steepestX, halfWidth = halfWidth, started = self.time))
+                    started.append((steepestX, stillDepth, float(heights[index])))
 
         zone = np.zeros_like(wet)
-        for breakingFront in current:
-            zone |= np.abs(x - breakingFront.x) <= breakingFront.halfWidth
+        if model != 'eddyViscosity':
+            for breakingFront in current:
+                zone |= np.abs(x - breakingFront.x) <= breakingFront.halfWidth
         self.breakingFronts, self.breakingZone = current, zone
+        if model != 'switch':
+            celerity = np.sqrt(config.gravity * thresholdDepth)
+            threshold = config.eddyOnset * celerity
+            for breakingFront in current:
+                frontDepth = max(float(np.interp(breakingFront.x, x, thresholdDepth)), config.dryDepth)
+                age = (self.time - breakingFront.started) / (config.eddyTransition * math.sqrt(frontDepth / config.gravity))
+                factor = config.eddyOnset + min(age, 1.0) * (config.eddyTerminal - config.eddyOnset)
+                cells = np.abs(x - breakingFront.x) <= breakingFront.halfWidth
+                threshold[cells] = np.minimum(threshold[cells], factor * celerity[cells])
+            self.eddyViscosity = eddyViscosity(self.depth, riseRate, threshold, config.eddyMixingLength)
         self.startedFronts, self.stoppedFronts = started, stopped
         self.breaking = bool(current)
         # The front under the highest crest, for callers following a single wave
@@ -1125,17 +1440,100 @@ class SgnSolver:
         if highest is not None:
             self.front = highest
 
+    def _updateTurbulentRegions(self, wet: np.ndarray, surface: np.ndarray) -> None:
+
+        '''
+
+        Kazolea and Ricchiuto's breaking regions for this step; dispersion stays on everywhere. A
+        region overlapping none of the last step's has started breaking; one of the last step's that
+        no region overlaps has stopped.
+
+        '''
+
+        config, x = self.config, self.x
+        riseRate = surfaceRiseRate(self.depth, self.discharge, self.cellSize, config.dryDepth)
+        regions = breakingRegions(x, surface, self.depth, self.discharge, riseRate, wet, config, self._frontMinHeight)
+        production = np.zeros_like(wet)
+        jump = np.zeros_like(wet)
+        for region in regions:
+            production |= region['cells']
+            if region['jump']:
+                jump |= region['cells']
+        started = [(region['x'], float(np.interp(region['x'], x, self.stillDepth)), region['height'])
+                   for region in regions if not np.any(region['cells'] & self.productionZone)]
+        stopped = [(old['x'], float(np.interp(old['x'], x, self.stillDepth)), old['froude'])
+                   for old in self.breakingRegions if not np.any(old['cells'] & production)]
+        self.breakingRegions, self.productionZone, self.jumpZone = regions, production, jump
+        self.breakingZone = production.copy() if config.tkeShallowWater else np.zeros_like(wet)
+        self.startedFronts, self.stoppedFronts = started, stopped
+        self.breaking = bool(regions)
+        highest = waveFront(x, surface, wet)
+        if highest is not None:
+            self.front = highest
+
+    def _advanceTurbulence(self, previousDepth: np.ndarray, previousDischarge: np.ndarray, timeStep: float) -> None:
+
+        '''
+
+        Advance Kazolea and Ricchiuto's turbulent kinetic energy over the step just taken and set the
+        eddy viscosity for the next. h k is carried by first-order upwind fluxes on the step's mean
+        face discharge; then k (1 + dt C_D sqrt(k*) / l_t) - dt sigma nu_t k_xx = k* + dt P in one
+        tridiagonal solve, nu_t from k*, k_x zero at the end walls and against dry cells.
+
+        '''
+
+        config, dx = self.config, self.cellSize
+        depth, discharge = self.depth, self.discharge
+        wet = depth > config.dryDepth
+        energy = self.turbulentEnergy
+        # Transport of h k
+        faceDischarge = 0.25 * (previousDischarge[:-1] + previousDischarge[1:] + discharge[:-1] + discharge[1:])
+        upwind = np.where(faceDischarge > 0.0, energy[:-1], energy[1:])
+        flux = faceDischarge * upwind
+        content = previousDepth * energy
+        content[:-1] -= timeStep * flux / dx
+        content[1:] += timeStep * flux / dx
+        carried = np.where(wet, np.maximum(content, 0.0) / np.where(wet, depth, 1.0), 0.0)
+
+        # Production, destruction and diffusion
+        lengthRatio = np.where(self.jumpZone, config.tkeJumpLength, config.tkeLength)
+        diffusion = np.where(self.jumpZone, config.tkeJumpDiffusion, config.tkeDiffusion)
+        length = np.maximum(lengthRatio * depth, config.dryDepth)
+        dissipation = config.tkeConstant**3
+        velocity = np.where(wet, discharge / np.where(wet, depth, 1.0), 0.0)
+        shear = surfaceShear(self.surface, velocity, self.stillDepth, self.bathymetry.stillWaterLevel, wet, dx)
+        production = np.where(self.productionZone, length**2 * np.abs(shear)**3 / math.sqrt(dissipation), 0.0)
+        viscosity = config.tkeConstant * np.sqrt(carried) * length
+        spread = timeStep * diffusion * viscosity / dx**2
+        neighborBehind = np.concatenate([[False], wet[:-1]]) & wet
+        neighborAhead = np.concatenate([wet[1:], [False]]) & wet
+        lower = np.where(neighborBehind, -spread, 0.0)
+        upper = np.where(neighborAhead, -spread, 0.0)
+        diagonal = 1.0 + timeStep * dissipation * np.sqrt(carried) / length - lower - upper
+        banded = np.zeros((3, depth.size))
+        banded[0, 1:] = upper[:-1]
+        banded[1] = diagonal
+        banded[2, :-1] = lower[1:]
+        energy = solve_banded((1, 1), banded, carried + timeStep * production)
+        self.turbulentEnergy = np.where(wet, np.maximum(energy, 0.0), 0.0)
+        self.eddyViscosity = config.tkeConstant * np.sqrt(self.turbulentEnergy) * length
+
     # -- Public Methods -- #
     def stableTimeStep(self) -> float:
 
-        '''CFL time step on the fastest shallow-water wave, |u| + sqrt(g h) [s].'''
+        '''CFL time step on the fastest shallow-water wave, |u| + sqrt(g h), and the breaking viscosity's [s].'''
 
         wet = self.wet
         if not np.any(wet):
             raise ValueError('No cell holds water.')
         speed = np.abs(self.velocity[wet]) + np.sqrt(self.config.gravity * self.depth[wet])
+        timeStep = self.config.cflNumber * self.cellSize / float(np.max(speed))
+        largestViscosity = float(np.max(self.eddyViscosity)) if self.config.breakingModel in ('eddyViscosity', 'both') else 0.0
+        if largestViscosity > 0.0:
+            # The explicit diffusion's limit, inside the third-order Runge-Kutta scheme's
+            timeStep = min(timeStep, 0.4 * self.cellSize**2 / largestViscosity)
 
-        return self.config.cflNumber * self.cellSize / float(np.max(speed))
+        return timeStep
 
     def step(self, timeStep: float | None = None) -> float:
 
@@ -1174,6 +1572,10 @@ class SgnSolver:
         h3, q3 = self._clean(h0 / 3.0 + 2.0 / 3.0 * (h2 + dt * rateH), q0 / 3.0 + 2.0 / 3.0 * (q2 + dt * rateQ))
         if self.config.bedFriction != 'none':
             q3 = q3 / (1.0 + dt * bedFrictionRate(h3, q3, self.config))
+        if self.config.breakingModel == 'turbulentKineticEnergy' and np.any(self.eddyViscosity > 0.0):
+            wet3 = h3 > self.config.dryDepth
+            velocity3 = np.where(wet3, q3 / np.where(wet3, h3, 1.0), 0.0)
+            q3 = h3 * implicitMomentumDiffusion(h3, velocity3, self.eddyViscosity, dt, self.cellSize, self.config.dryDepth)
         if self.relaxWeight is not None:
             # Blend toward still water, at rest, in the relaxation zones
             weight = self.relaxWeight
@@ -1185,5 +1587,7 @@ class SgnSolver:
         self.steps += 1
         self.timeStep = dt
         self._updateBreaking()
+        if self.config.breakingModel == 'turbulentKineticEnergy':
+            self._advanceTurbulence(h0, q0, dt)
 
         return dt
