@@ -24,6 +24,13 @@ keeps the region a wave crosses, `rotated` turns a bed so a wave arriving at an 
 along +x, and `shoalingStart` finds where the bed first rises under the wave. A section at fixed y
 is a `Bathymetry`, for the 2D measures.
 
+A bed can also come from a triangle mesh of its surface, as CAD and survey tools export it (STL,
+OBJ, or any file trimesh reads, through `loadMesh`, which converts units and a y-up file's axes).
+`HeightField.fromMesh` samples the top of the mesh at the grid's nodes (`meshTopElevation`): each
+node takes the barycentric interpolant of the triangle above it, which is the mesh's surface
+exactly. `Bathymetry.fromMesh` takes the profile along a line y = y0 with a vertex at every crossing
+of a triangle's edge (`meshSection`), also exact, since the mesh is linear inside each triangle.
+
 References:
 -----------
 Guyenne, P. & Grilli, S.T. (2006) -- Numerical study of three-dimensional overturning waves in
@@ -47,6 +54,12 @@ written from a field, its rows shuffled, reads back to it. A bed of second degre
 any angle matches the closed form to rounding, and the shoaling start falls on the grid column
 where a plane beach first rises past the share.
 
+tests/testBedMeshes.py checks the mesh readers to 1e-6 of the bed's extent, the rounding of STL's
+float32: a plane bed read between its mesh's vertices, any mesh against the interpolant of its own
+triangles, a ridge and a reef written from one grid as STL and as a text grid read alike by
+`fromMesh` and `fromGridFile`, a y-up OBJ in millimeters against the STL in meters, and the profile
+of an extruded reef against its polyline, with a vertical face read as a step of its width.
+
 Sean Bowman [10/11/2026]
 
 '''
@@ -55,6 +68,7 @@ Sean Bowman [10/11/2026]
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Callable
 
 # Third-party imports
@@ -206,6 +220,94 @@ class Bathymetry:
             z.append(depth + beachHeight)
 
         return cls(x, z, stillWaterLevel = depth)
+
+    @classmethod
+    def fromMesh(cls, mesh, stillWaterLevel: float, y: float = 0.0, startX: float | None = None,
+                 endX: float | None = None, scale: float = 1.0, upAxis: str = 'z') -> Bathymetry:
+
+        '''
+
+        A bed's profile along the line y = y0 through a triangle mesh of its surface, exact: the top
+        of the mesh along the line is linear between the places the line crosses a triangle's edge,
+        so the profile has a vertex at each of them. Where the top steps (a vertical face, whose
+        triangles hold no point of the profile), the step takes a width of 1e-6 of the profile's
+        length, since a profile is a function of x.
+
+        Parameters:
+        -----------
+        mesh : str | Path | trimesh.Trimesh | tuple
+            The bed's surface (`loadMesh`)
+        stillWaterLevel : float
+            Elevation of still water [m]
+        y : float
+            The line's position across the direction of travel [m]
+        startX, endX : float | None
+            The profile's ends [m]; None for where the mesh first and last covers the line
+        scale, upAxis
+            As `loadMesh` takes them
+
+        Raises:
+        -------
+        InvalidInputError : If the line misses the mesh, the ends reach past it, or the mesh leaves
+            a gap along the line between them.
+
+        '''
+
+        vertices, faces = loadMesh(mesh, scale, upAxis)
+        segments = meshSection(vertices, faces, y)
+        if not len(segments):
+            raise InvalidInputError(f'The line y = {y:g} does not cross the mesh.', parameterName = 'y', value = y)
+        covered = (float(segments[:, 0].min()), float(segments[:, 2].max()))
+        startX = covered[0] if startX is None else float(startX)
+        endX = covered[1] if endX is None else float(endX)
+        reach = 1e-9 * max(covered[1] - covered[0], 1.0)
+        if not (covered[0] - reach <= startX < endX <= covered[1] + reach):
+            raise InvalidInputError(f'The profile from {startX:g} to {endX:g} m reaches past the mesh, which covers the '
+                                    f'line from {covered[0]:g} to {covered[1]:g} m.', parameterName = 'startX',
+                                    value = (startX, endX))
+
+        # The top segment over each interval between consecutive segment ends
+        ends = np.unique(np.concatenate([segments[:, 0], segments[:, 2], [startX, endX]]))
+        ends = ends[(ends >= startX) & (ends <= endX)]
+        middles = 0.5 * (ends[:-1] + ends[1:])
+        first = np.searchsorted(ends, segments[:, 0] - reach, 'left')
+        last = np.searchsorted(ends, segments[:, 2] + reach, 'right') - 1
+        counts = np.maximum(last - first, 0)
+        segment = np.repeat(np.arange(len(segments)), counts)
+        interval = np.repeat(first, counts) + np.arange(counts.sum()) - np.repeat(np.cumsum(counts) - counts, counts)
+        candidates = segments[segment]
+
+        def along(rows: np.ndarray, x: np.ndarray) -> np.ndarray:
+            return rows[:, 1] + (rows[:, 3] - rows[:, 1]) * (x - rows[:, 0]) / (rows[:, 2] - rows[:, 0])
+
+        height = along(candidates, middles[interval])
+        order = np.lexsort((height, interval))
+        # The last of each interval's run, after sorting by height, is its top segment
+        lastOfRun = np.append(interval[order][1:] != interval[order][:-1], True)
+        topInterval, topSegment = interval[order][lastOfRun], segment[order][lastOfRun]
+        if topInterval.size != middles.size:
+            missing = np.setdiff1d(np.arange(middles.size), topInterval)
+            raise InvalidInputError(f'The mesh leaves a gap along y = {y:g} near x = {middles[missing[0]]:g} m.',
+                                    parameterName = 'mesh', value = float(middles[missing[0]]))
+        rows = segments[topSegment]
+        right = along(rows, ends[:-1])                    # each interval's value at its start
+        left = along(rows, ends[1:])                      # and at its end
+
+        x, z = [ends[0]], [right[0]]
+        stepWidth = 1e-6 * (endX - startX)
+        tolerance = 1e-9 * max(float(np.ptp(vertices[:, 2])), 1.0)
+        for k in range(1, ends.size - 1):
+            if abs(left[k - 1] - right[k]) <= tolerance:
+                x.append(ends[k])
+                z.append(0.5 * (left[k - 1] + right[k]))
+            else:
+                width = min(stepWidth, 0.5 * (ends[k + 1] - ends[k]))
+                x.extend([ends[k], ends[k] + width])
+                z.extend([left[k - 1], along(rows[k:k + 1], np.array([ends[k] + width]))[0]])
+        x.append(ends[-1])
+        z.append(left[-1])
+
+        return cls(x, z, stillWaterLevel)
 
     # -- Public Methods -- #
     @property
@@ -367,6 +469,195 @@ def gaussianAlong(values: np.ndarray, sigma: float, step: float, axis: int) -> n
 
     return np.moveaxis(result, -1, axis)
 
+def gridAxes(bounds: tuple, gridSpacing: float, padding: int) -> tuple[np.ndarray, np.ndarray]:
+
+    '''
+
+    A height field's grid along x and y over (startX, endX, startY, endY) and `padding` cells
+    beyond: each axis takes the step nearest `gridSpacing` that divides its extent evenly.
+
+    '''
+
+    startX, endX, startY, endY = (float(value) for value in bounds)
+    if not (endX > startX and endY > startY and gridSpacing > 0.0):
+        raise InvalidInputError('A height field needs positive extents and grid spacing.', parameterName = 'bounds',
+                                value = bounds)
+    axes = []
+    for low, high in ((startX, endX), (startY, endY)):
+        cells = max(1, int(math.ceil((high - low) / gridSpacing - 1e-9)))
+        step = (high - low) / cells
+        axes.append(low + step * np.arange(-padding, cells + padding + 1))
+
+    return axes[0], axes[1]
+
+#----------------------------------------------------------------------#
+# -- Beds from Triangle Meshes -- #
+#----------------------------------------------------------------------#
+
+upAxes = ('z', 'y')
+
+def loadMesh(mesh, scale: float = 1.0, upAxis: str = 'z') -> tuple[np.ndarray, np.ndarray]:
+
+    '''
+
+    A triangle mesh's vertices [m] and faces, in pySurf's axes with z up.
+
+    Parameters:
+    -----------
+    mesh : str | Path | trimesh.Trimesh | tuple
+        A file trimesh reads (STL, OBJ, PLY and others; a scene's parts are joined), a trimesh, or
+        (vertices, faces)
+    scale : float
+        Factor from the mesh's length unit to meters; 0.001 for millimeters
+    upAxis : str
+        The mesh's up axis: 'z', or 'y' for y-up files (OBJ and glTF commonly), whose (x, y, z)
+        becomes (x, -z, y)
+
+    Raises:
+    -------
+    InvalidInputError : If the up axis is unknown, the scale is not positive, or the mesh holds no
+        triangles, a face names a vertex it does not have, or a coordinate is not finite.
+
+    '''
+
+    if upAxis not in upAxes:
+        raise InvalidInputError(f'Unknown up axis {upAxis!r}.', parameterName = 'upAxis', value = upAxis,
+                                validRange = "'z' or 'y'")
+    if not float(scale) > 0.0:
+        raise InvalidInputError('The mesh scale must be positive.', parameterName = 'scale', value = scale)
+    if isinstance(mesh, (str, Path)):
+        # Imported here: only mesh input needs trimesh's readers
+        import trimesh
+        loaded = trimesh.load(mesh, force = 'mesh')
+        vertices, faces = loaded.vertices, loaded.faces
+    elif isinstance(mesh, tuple):
+        vertices, faces = mesh
+    else:
+        vertices, faces = mesh.vertices, mesh.faces
+    vertices = np.asarray(vertices, dtype = float) * float(scale)
+    faces = np.asarray(faces)
+    if vertices.ndim != 2 or vertices.shape[1] != 3 or faces.ndim != 2 or faces.shape[1] != 3 or len(faces) == 0:
+        raise InvalidInputError('A bed mesh needs vertices shaped (N, 3) and triangles shaped (M, 3).',
+                                parameterName = 'mesh', value = (vertices.shape, faces.shape))
+    faces = faces.astype(np.intp)
+    if faces.min() < 0 or faces.max() >= len(vertices):
+        raise InvalidInputError('A triangle names a vertex the mesh does not have.', parameterName = 'mesh')
+    if not np.all(np.isfinite(vertices)):
+        raise InvalidInputError('Mesh vertices must be finite.', parameterName = 'mesh')
+    if upAxis == 'y':
+        vertices = np.column_stack([vertices[:, 0], -vertices[:, 2], vertices[:, 1]])
+
+    return vertices, faces
+
+def projectedTriangles(vertices: np.ndarray, faces: np.ndarray) -> np.ndarray:
+
+    '''
+
+    The corners (M', 3, 3) of the triangles whose projection on the xy plane has area: those
+    standing vertical, which hold no point of a bed z_b(x, y), are dropped.
+
+    '''
+
+    corners = vertices[faces]
+    doubleArea = ((corners[:, 1, 0] - corners[:, 0, 0]) * (corners[:, 2, 1] - corners[:, 0, 1])
+                  - (corners[:, 2, 0] - corners[:, 0, 0]) * (corners[:, 1, 1] - corners[:, 0, 1]))
+    extent = float(np.ptp(vertices[:, :2], axis = 0).max()) or 1.0
+
+    return corners[np.abs(doubleArea) > 1e-12 * extent**2]
+
+def meshTopElevation(vertices: np.ndarray, faces: np.ndarray, x: np.ndarray, y: np.ndarray,
+                     chunk: int = 4_000_000) -> np.ndarray:
+
+    '''
+
+    The top surface of a triangle mesh at the nodes of a rectilinear set [m], shape (len(y), len(x)):
+    at each node, the highest value among the triangles whose projection on the xy plane holds it,
+    each the barycentric interpolant of its corners; NaN where no triangle holds the node. A node
+    on a shared edge or corner takes the triangles meeting there, which agree on a mesh without
+    gaps. Triangles standing vertical are dropped (`projectedTriangles`).
+
+    Every triangle visits the nodes its bounding box spans, `chunk` node visits at a time.
+
+    Parameters:
+    -----------
+    vertices, faces : np.ndarray
+        The mesh, z up (`loadMesh`)
+    x, y : np.ndarray
+        Node positions along x and y, increasing [m]
+
+    '''
+
+    x, y = np.asarray(x, dtype = float), np.asarray(y, dtype = float)
+    corners = projectedTriangles(vertices, faces)
+    top = np.full(y.size * x.size, np.nan)
+    if not len(corners):
+        return top.reshape(y.size, x.size)
+    # A node within rounding of a triangle's edge counts as on it
+    reach = 1e-9 * (float(np.ptp(vertices[:, :2], axis = 0).max()) or 1.0)
+    lowX = np.searchsorted(x, corners[:, :, 0].min(axis = 1) - reach, 'left')
+    highX = np.searchsorted(x, corners[:, :, 0].max(axis = 1) + reach, 'right')
+    lowY = np.searchsorted(y, corners[:, :, 1].min(axis = 1) - reach, 'left')
+    highY = np.searchsorted(y, corners[:, :, 1].max(axis = 1) + reach, 'right')
+    widths = np.maximum(highX - lowX, 0)
+    counts = widths * np.maximum(highY - lowY, 0)
+    ends = np.cumsum(counts)
+    first = 0
+    while first < len(corners):
+        last = max(first + 1, int(np.searchsorted(ends, (ends[first - 1] if first else 0) + chunk, 'right')))
+        part = slice(first, last)
+        total = int(counts[part].sum())
+        if total:
+            triangle = np.repeat(np.arange(first, last), counts[part])
+            starts = np.repeat(np.cumsum(counts[part]) - counts[part], counts[part])
+            local = np.arange(total) - starts
+            ix = lowX[triangle] + local % widths[triangle]
+            iy = lowY[triangle] + local // widths[triangle]
+            c = corners[triangle]
+            px, py = x[ix], y[iy]
+            # Barycentric coordinates of each node in its triangle's projection
+            doubleArea = (c[:, 1, 0] - c[:, 0, 0]) * (c[:, 2, 1] - c[:, 0, 1]) - (c[:, 2, 0] - c[:, 0, 0]) * (c[:, 1, 1] - c[:, 0, 1])
+            second = ((px - c[:, 0, 0]) * (c[:, 2, 1] - c[:, 0, 1]) - (c[:, 2, 0] - c[:, 0, 0]) * (py - c[:, 0, 1])) / doubleArea
+            third = ((c[:, 1, 0] - c[:, 0, 0]) * (py - c[:, 0, 1]) - (px - c[:, 0, 0]) * (c[:, 1, 1] - c[:, 0, 1])) / doubleArea
+            firstWeight = 1.0 - second - third
+            inside = np.minimum(np.minimum(firstWeight, second), third) >= -1e-9
+            z = firstWeight * c[:, 0, 2] + second * c[:, 1, 2] + third * c[:, 2, 2]
+            np.fmax.at(top, (iy * x.size + ix)[inside], z[inside])
+        first = last
+
+    return top.reshape(y.size, x.size)
+
+def meshSection(vertices: np.ndarray, faces: np.ndarray, y: float) -> np.ndarray:
+
+    '''
+
+    Where a mesh's triangles cross the line y = y0: for each triangle with area in projection that
+    the line crosses over a length, the segment (xa, za, xb, zb) of the crossing, xa < xb, shape
+    (K, 4) [m]. Along a non-vertical triangle z is linear in x, so the segment is exact.
+
+    '''
+
+    corners = projectedTriangles(vertices, faces)
+    y = float(y)
+    points = []
+    for a, b in ((0, 1), (1, 2), (2, 0)):
+        start, end = corners[:, a], corners[:, b]
+        crosses = ((start[:, 1] - y) * (end[:, 1] - y) <= 0.0) & (start[:, 1] != end[:, 1])
+        share = np.where(crosses, (y - start[:, 1]) / np.where(crosses, end[:, 1] - start[:, 1], 1.0), np.nan)
+        points.append(start[:, [0, 2]] + share[:, None] * (end[:, [0, 2]] - start[:, [0, 2]]))
+    # An edge lying along the line crosses it end to end: its corners are crossing points too
+    for corner in range(3):
+        points.append(np.where((corners[:, corner, 1] == y)[:, None], corners[:, corner][:, [0, 2]], np.nan))
+    points = np.stack(points, axis = 1)                                     # (M', 6, 2): x, z
+    alongX = np.where(np.isnan(points[:, :, 0]), np.inf, points[:, :, 0])
+    lowest = np.argmin(alongX, axis = 1)
+    highest = np.argmax(np.where(np.isnan(points[:, :, 0]), -np.inf, points[:, :, 0]), axis = 1)
+    rows = np.arange(len(points))
+    segments = np.column_stack([points[rows, lowest, 0], points[rows, lowest, 1], points[rows, highest, 0],
+                                points[rows, highest, 1]])
+    keep = np.isfinite(segments).all(axis = 1) & (segments[:, 2] > segments[:, 0])
+
+    return segments[keep]
+
 class HeightField:
 
     '''
@@ -500,19 +791,63 @@ class HeightField:
 
         '''
 
-        startX, endX, startY, endY = (float(value) for value in bounds)
-        if not (endX > startX and endY > startY and gridSpacing > 0.0):
-            raise InvalidInputError('A height field needs positive extents and grid spacing.', parameterName = 'bounds',
-                                    value = bounds)
-        axes = []
-        for low, high in ((startX, endX), (startY, endY)):
-            cells = max(1, int(math.ceil((high - low) / gridSpacing - 1e-9)))
-            step = (high - low) / cells
-            axes.append(low + step * np.arange(-padding, cells + padding + 1))
+        axes = gridAxes(bounds, gridSpacing, padding)
         gridX, gridY = np.meshgrid(*axes, indexing = 'xy')
 
         return cls(axes[0], axes[1], np.asarray(function(gridX, gridY), dtype = float), stillWaterLevel,
-                   bounds = (startX, endX, startY, endY))
+                   bounds = tuple(float(value) for value in bounds))
+
+    @classmethod
+    def fromMesh(cls, mesh, gridSpacing: float, stillWaterLevel: float, bounds: tuple | None = None,
+                 padding: int = 2, scale: float = 1.0, upAxis: str = 'z') -> HeightField:
+
+        '''
+
+        A bed from a triangle mesh of its surface (STL, OBJ, or any file trimesh reads), sampled at
+        the nodes of the grid `fromFunction` builds: each node takes the top of the mesh there,
+        exactly (`meshTopElevation`). Every node inside the bounds must lie under the mesh; a
+        padding node beyond it takes the value at the nearest node inside the bounds, the field's
+        own rule past its edge.
+
+        Parameters:
+        -----------
+        mesh : str | Path | trimesh.Trimesh | tuple
+            The bed's surface (`loadMesh`)
+        gridSpacing : float
+            Target grid step [m]; each axis takes the step that divides its bounds evenly
+        stillWaterLevel : float
+            Elevation of still water [m]
+        bounds : tuple | None
+            (startX, endX, startY, endY), the region the bed covers [m]; None for the mesh's extent
+            in plan
+        padding : int
+            Grid cells beyond the bounds on every side
+        scale, upAxis
+            As `loadMesh` takes them
+
+        Raises:
+        -------
+        InvalidInputError : If the mesh leaves a node inside the bounds uncovered.
+
+        '''
+
+        vertices, faces = loadMesh(mesh, scale, upAxis)
+        if bounds is None:
+            bounds = (vertices[:, 0].min(), vertices[:, 0].max(), vertices[:, 1].min(), vertices[:, 1].max())
+        startX, endX, startY, endY = (float(value) for value in bounds)
+        x, y = gridAxes(bounds, gridSpacing, padding)
+        z = meshTopElevation(vertices, faces, x, y)
+        inX = np.flatnonzero((x >= startX - 1e-9) & (x <= endX + 1e-9))
+        inY = np.flatnonzero((y >= startY - 1e-9) & (y <= endY + 1e-9))
+        uncovered = int(np.isnan(z[np.ix_(inY, inX)]).sum())
+        if uncovered:
+            raise InvalidInputError(f'The mesh leaves {uncovered} grid points inside the bounds uncovered.',
+                                    parameterName = 'bounds', value = bounds)
+        # Past the mesh, the padding repeats the nearest node inside the bounds
+        nearest = z[np.ix_(np.clip(np.arange(y.size), inY[0], inY[-1]), np.clip(np.arange(x.size), inX[0], inX[-1]))]
+        z = np.where(np.isnan(z), nearest, z)
+
+        return cls(x, y, z, stillWaterLevel, bounds = (startX, endX, startY, endY))
 
     @classmethod
     def ridge(cls, k: float, depth: float = 1.0, toeX: float = 5.225, slope: float = 1.0 / 15.0, endX: float = 19.0,

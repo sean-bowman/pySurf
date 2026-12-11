@@ -25,7 +25,8 @@ compiled = ["numba>=0.60"]
 # The SPH solver's GPU backend (NVIDIA Warp); 1.20 drops Python 3.10
 gpu = ["warp-lang>=1.19,<1.20"]
 animations = ["manim>=0.18"]
-test = ["pytest>=7.0"]
+# The VTK library reads the .vti files back in the tests; they skip without it
+test = ["pytest>=7.0", "vtk>=9.2"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
