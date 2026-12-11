@@ -21,6 +21,7 @@ The package lives under `src/pysurf/`. A facade class runs each model, and singl
   - [Peeling breaker (3D, potential flow slices handed to SPH)](#peeling-breaker-3d-potential-flow-slices-handed-to-sph)
   - [Particle model (SPH on a GPU)](#particle-model-sph-on-a-gpu)
   - [Breaking over a 3D bed (GPU SPH)](#breaking-over-a-3d-bed-gpu-sph)
+  - [Beds from meshes, fields on a grid](#beds-from-meshes-fields-on-a-grid)
   - [Wave quality](#wave-quality)
   - [Free surface (Serre-Green-Naghdi)](#free-surface-serre-green-naghdi)
   - [Reef break (swell, Serre-Green-Naghdi)](#reef-break-swell-serre-green-naghdi)
@@ -377,7 +378,7 @@ wave.run()
 wave.summary()                               # each section's breaking point and the jet's landing
 ```
 
-`BreakingWave3D` runs `BreakingWave`'s δ-SPH scheme in a rectangular tank over a height field (`bathymetry.HeightField`). The bed comes from a numpy grid, a function or an x, y, z text file, smoothed to the particle scale. For a wave arriving at an angle, the bed is turned so the wave travels along +x (`direction`), and the free-slip side walls then run along the wave. `offshoreReach` starts the exact solitary wave a half length offshore of where the bed starts to shoal, so it crosses as little water as it can before it breaks. Vertical sections across the tank, each two particle rows wide, carry the 2D breaking tracker. An 8 GB card holds a uniform lattice of 32 particles per depth on these tanks. Finer water near the crest comes from a zone that follows it (`refinement`, `sphRefinement`): the zone splits the water once from 1 depth behind the crest to 1.5 ahead, from 0.4 depth under still water up, and merges the daughters again 1.5 depths behind it. A run of a day or more can stop and continue: `saveCheckpoint` writes the whole state between calls to `run`, about 1 GB at 32 particles per depth, and `restore` takes it up in a new process. On the GPU the restored run ends bit for bit where the run that never stopped ends. `sortInterval` reorders the fluid's state in the GPU hash grid's cell order every so many breaking checks; it changes the results by rounding only and saved 4% of the time on the turned reef at 16 particles per depth, so it is off by default.
+`BreakingWave3D` runs `BreakingWave`'s δ-SPH scheme in a rectangular tank over a height field (`bathymetry.HeightField`). The bed comes from a numpy grid, a function, an x, y, z text file or a triangle mesh (below), smoothed to the particle scale. For a wave arriving at an angle, the bed is turned so the wave travels along +x (`direction`), and the free-slip side walls then run along the wave. `offshoreReach` starts the exact solitary wave a half length offshore of where the bed starts to shoal, so it crosses as little water as it can before it breaks. Vertical sections across the tank, each two particle rows wide, carry the 2D breaking tracker. An 8 GB card holds a uniform lattice of 32 particles per depth on these tanks. Finer water near the crest comes from a zone that follows it (`refinement`, `sphRefinement`): the zone splits the water once from 1 depth behind the crest to 1.5 ahead, from 0.4 depth under still water up, and merges the daughters again 1.5 depths behind it. A run of a day or more can stop and continue: `saveCheckpoint` writes the whole state between calls to `run`, about 1 GB at 32 particles per depth, and `restore` takes it up in a new process. On the GPU the restored run ends bit for bit where the run that never stopped ends. `sortInterval` reorders the fluid's state in the GPU hash grid's cell order every so many breaking checks; it changes the results by rounding only and saved 4% of the time on the turned reef at 16 particles per depth, so it is off by default.
 
 The GIF is the Surf Ranch reef turned 25 degrees between walls 4 depths apart, at 32 particles per depth with the crest zone: 6.6 million particles by the end, 32 GPU hours. The seven inner sections break one after another along the reef. The animation at the top of this page is the same reef and resolution run again and drawn from its particles.
 
@@ -408,6 +409,38 @@ The animations in `examples/breakingWave3D/`:
 - [obliqueReef16.mp4](examples/breakingWave3D/obliqueReef16.mp4): the oblique reef above, at 16 particles per depth.
 - [pipelineLeft16.mp4](examples/breakingWave3D/pipelineLeft16.mp4): a measured bed, the left at Pipeline, Oahu. The bed is the USACE 2013 topobathy lidar with depths capped at 10 m, turned so a 3 m solitary wave from 295 degrees travels along +x, in a tank 160 m across with 15 sections. At 16 particles per depth with the crest zone the run took 10.5 GPU hours. The break starts toward the south-southwest end of the tank and peels along the crest toward the north-northeast at about twice the crest's speed.
 - [pipelineStrips16.mp4](examples/breakingWave3D/pipelineStrips16.mp4): six of its sections, 20 m apart, side on at true scale and stacked so the peel runs down the frame. Each lip throws a sheet one or two split particles (0.3 m) thick that breaks into droplets before it lands, so no tube closes. Not validated: 16 particles per depth is below the model's claim, and the overturn lies past the breaking point.
+
+
+### Beds from meshes, fields on a grid
+
+```python
+from pysurf.bathymetry import Bathymetry, HeightField
+
+reef = HeightField.fromMesh('reef.stl', 1.0 / 32.0, stillWaterLevel = 1.0, scale = 0.001)      # a CAD reef in mm
+profile = Bathymetry.fromMesh('reef.stl', stillWaterLevel = 1.0, y = 2.0, scale = 0.001)        # its section for the 2D models
+```
+
+```bash
+python tools/exportFields.py D:/pySurfRuns/surfRanch32 surfRanchTube.vti --box 38 47 0 4 0.4 2.6 --time 22
+python tools/exportFields.py D:/pySurfRuns/surfRanch32 surfRanchEnd.vti --box 38 47 0 4 0.4 2.6 --checkpoint
+```
+
+A bed can come from a triangle mesh of its surface, as CAD and survey tools export it (STL, OBJ, or any file trimesh reads; `scale` converts units and `upAxis = 'y'` reads y-up files). `HeightField.fromMesh` samples the top of the mesh at the grid's nodes exactly, each the barycentric interpolant of the triangle above it, and refuses a mesh that leaves a node inside the bounds uncovered. `Bathymetry.fromMesh` takes the profile along a line for the 2D models with a vertex wherever the line crosses a triangle's edge, which is exact, since the mesh is linear inside each triangle; a vertical face becomes a step 1e-6 of the profile's length wide.
+
+`pysurf.fieldGrids` puts a particle run's flow on a regular grid: the water fraction $F = \sum_j V_j W_{ij}$ and Shepard averages of velocity, speed and pressure, with the Wendland C2 kernel at $h = 1.3$ spacings, NaN where $F < 0.5$. It writes `.npz` or VTK image data (`.vti`) that ParaView and VisIt read. `tools/exportFields.py` takes a run folder: a saved frame holds positions and velocities, so it gives speed and velocity; the checkpoint holds the whole state, so it gives pressure too. The pressure is the model's: at the Surf Ranch run's end it reaches 3.1 MPa in a cluster of particles squeezed to 1.5 times the reference density beside a side wall, while its 99th percentile is 9.9 kPa, about $\rho g d$. The grid shows the model's state, not a load.
+
+| Check | Reference | Result | Verdict |
+| --- | --- | --- | --- |
+| A plane bed through STL, read between the mesh's vertices | Closed form | Within 5e-8 m over a 10 m bed | Pass (1e-6 of the extent) |
+| A ridge's mesh at 300 by 200 points | The mesh's own triangles, cell by cell | Within float32 rounding | Pass (1e-6) |
+| The ridge and a reef, written as STL and as a text grid from one grid | `HeightField.fromGridFile` | Equal at the nodes and at 10,000 points inside the bounds, within float32 rounding | Pass (1e-6) |
+| An extruded reef's profile, and a vertical face | The reef's polyline; the step | Every vertex and 1,000 points within float32 rounding; the step one width wide | Pass (1e-6) |
+| The same bed as a y-up OBJ in mm | The STL in m | Within float32 rounding | Pass (1e-6) |
+| Still water on a lattice, 2D and 3D, nodes on and off the lattice | Hydrostatic pressure | Pressure within 3e-4 of $\rho g d$, velocity zero, $F$ 0.993 to 1.011 | Pass (1%, 2%) |
+| The exact solitary wave, $H/d = 0.3$, 32 particles per depth | `waveTheory.exactSolitaryFlow` at each node | Velocity within 5e-6 of the crest's speed, pressure within 5e-6 of $\rho g d$ | Pass (1%) |
+| The `.npz` and `.vti` files, 2D and 3D | The VTK library's reader | Every array to float32 exactly, with its extent, origin and spacing | Pass |
+
+The checks cover the reading and the gridding, not a model: a field keeps its run's validation label. A ridge meshed at 0.5, 0.25 and 0.125 m departs from its formula by 7.9, 1.5 and 1.2 mm at most, largest at the kink along its toe: that is the mesh, which the reader reproduces.
 
 ### Wave quality
 
@@ -601,7 +634,7 @@ python -m pysurf.WaterSim   # Run default sloshing tank
 | `bemSolver` | Fully nonlinear potential flow by boundary elements: the Lagrangian free surface, regridding and smoothing, jet and overturn measures, and the flow inside the water (velocity, and pressure from $\phi_t$) |
 | `sphHandoff` | The potential flow handed to SPH particles in a window: seeding, density from the pressure, boundary pressure, piston |
 | `sliceStack` | A 3D potential flow from 2D boundary element slices across a bed that varies along the crest (strip theory), run in parallel; the spanwise velocity from the slices' potentials |
-| `bathymetry` | The bed as a 2D polyline: elevation, depth, slope, normal, shoreline, equal-arc sampling, sand outline. In 3D a height field (`HeightField`) from a numpy grid, a function or an x, y, z text file: smoothed, cropped, turned into a wave's frame, and where it starts to shoal |
+| `bathymetry` | The bed as a 2D polyline: elevation, depth, slope, normal, shoreline, equal-arc sampling, sand outline. In 3D a height field (`HeightField`) from a numpy grid, a function, an x, y, z text file or a triangle mesh: smoothed, cropped, turned into a wave's frame, and where it starts to shoal. A 2D profile along a line through a mesh |
 | `sphKernels` | Cubic spline and Wendland C2 kernels, pair and batch forms |
 | `sphNeighbors` | Every particle pair inside the kernel support, from a k-d tree, optionally across a periodic axis |
 | `sphParticles` | Particle state, energy diagnostics, lattice seeding and region fills, columns fitted to a bed, particles added mid-run |
@@ -611,6 +644,7 @@ python -m pysurf.WaterSim   # Run default sloshing tank
 | `sphCompiled` | The solver's per-step sums compiled with numba and run across threads over a cell-linked neighbor list, for 3D runs (`backend = 'compiled'`) |
 | `sphGpu` | The same sums on a GPU through NVIDIA Warp, and the whole time step on the device for `advance` (`backend = 'gpu'`): float32 pair arithmetic, float64 state |
 | `sphFrames` | An SPH run's frames streamed to disk, one `.npz` file each with an index, for runs whose frames do not fit in memory |
+| `fieldGrids` | A particle run's velocity, speed and pressure on a regular grid, with the water fraction, written as `.npz` or VTK image data (`.vti`) |
 | `sphRefinement` | Particle splitting with the smoothing length kept, and merging back, for a finer spacing where the flow needs it |
 | `sphPacking` | Laid particles relaxed into an arrangement the SPH pressure sum holds at rest (Colagrossi et al. 2012); `sphPackingGpu` runs it on the GPU |
 | `waveMakers` | Piston wave maker; paddle signals for a piston or a flap (any long-crested sea, a regular wave with Madsen's second harmonic, Goring's solitary wave, a pool's firing program); `Paddle`, which drives a bed's offshore wall as a piston or flap in the solver, from the host or on the GPU, and can take in the waves that come back to it; `DampingZone`, which takes waves out at the other end; first-order and exact solitary wave initial conditions, in 2D and across a 3D bed |
@@ -654,6 +688,7 @@ repo_root/
 │   ├── reefOverturn/                A reef overturn at jet impact
 │   └── openFoam/                    OpenFOAM guide and breaking-wave cases (cross-checks)
 ├── tests/                           pytest suite; `-m slow` runs the validation cases
+├── tools/exportFields.py            A run's fields on a grid, from a frame or a checkpoint, as .vti or .npz
 ├── tools/rendering/                 Saved frames drawn as a water surface with spray, foam and bubbles or as the particles, to mp4 or stills, crossfaded between the two, or meshed to .glb, .ply, .obj or .stl (GPU)
 ├── validation/gpuSph/               The δ-SPH breaking-wave model's validation runs (GPU hours each), their references, DualSPHysics's cross-check runs and the results
 ├── validation/board/                The reference thruster's fins measured: the template and placement the fins are calibrated to
@@ -704,6 +739,7 @@ repo_root/
         ├── sphCompiled.py           The SPH sums compiled with numba, across threads
         ├── sphGpu.py                The SPH sums and time step on a GPU (NVIDIA Warp)
         ├── sphFrames.py             SPH frames streamed to disk
+        ├── fieldGrids.py            Particle fields on a regular grid, .npz and .vti output
         ├── sphRefinement.py         Particle splitting and merging
         ├── sphPacking.py            Particles relaxed to rest before a run
         ├── sphPackingGpu.py         The packing steps on a GPU
@@ -735,6 +771,8 @@ The suite runs headless and needs no install: `pyproject.toml` puts `src/` on th
 - the starts: bed-fitted columns, the jitter, and the packing coming to rest;
 - splitting and merging: mass, momentum and the sections' water;
 - the height field: smoothing against the Gaussian's transform, crops, turns against a closed form, text grids read back;
+- beds from meshes: a plane, a mesh's own triangles and the text grid read alike, a y-up OBJ in mm, profiles through an extruded reef and a vertical face;
+- the field grids: still water against hydrostatic pressure, the exact solitary wave's flow, and the files read back, the `.vti` by the VTK library;
 - `BreakingWave3D`: its build, and a short GPU run against the exact solitary wave, with and without the crest zone;
 - the energy budget: closure on both backends, the device's budget against the array solver's, and the device step bit for bit with the budget on and off;
 - sorting: the key against the hash grid's cell order, sorted runs against unsorted ones on both backends, and a checkpointed run that sorts;
@@ -755,6 +793,7 @@ The δ-SPH validation runs in the tables above (Grilli's breaking point, the Sur
 | Wave theory | Python | Linear and solitary waves, wave makers, breaking criteria |
 | Visualization | Python / Matplotlib, Plotly, Pillow | Profile views, cross sections, 3D surfaces, breaking-wave GIFs |
 | Units | Python / Pint | Conversion between shaping units and SI |
+| Geometry and fields I/O | Python / trimesh, NumPy | Beds from STL and OBJ meshes; fields to VTK image data and `.npz` (the VTK library checks the files in the tests) |
 
 ---
 
