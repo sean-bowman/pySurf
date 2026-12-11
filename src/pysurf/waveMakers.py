@@ -95,6 +95,14 @@ signal sends out 4.1 times the target. With the correction the water overturns a
 at kd = 0.5 and disturbs the paddle; the check's reading there is 0.916, inside its 10 percent, and
 0.981 over periods 7 to 10. At kd = 1 it reads 0.931 against 0.953.
 
+With a return time of ten periods (`returnTime`), the same tank's leaving wave stays within 0.7
+point of the run without one at kd = 0.5 and 1.0 (validation/waveMaker/absorption.py, 2026-12-11).
+`absorptionReflection`'s prediction for a return of a quarter period holds at kd = 0.5 (1.9 points)
+and fails at kd = 1.0 (12 points against the 2 set), where the resonant tank turns sharply with the
+phase of the share sent back; the return's effect on absorption at short times is not validated.
+The correction's leak is checked step for step against the leaky integrator, and its settled
+amplitude against the integrator's frequency response.
+
 The damping zone is validated against linear theory in the same tank (validation/waveMaker/damping.py,
 2026-12-03): 1.5 wavelengths of it reflect 0.18 percent at kd = 0.5 and 0.15 percent at kd = 1.0, where
 theory gives 0.01, and the wave's height along the zone follows theory to the wall.
@@ -391,7 +399,8 @@ def nearField(kd: np.ndarray, kind: str, distance: float = 0.0, modes: int = 200
 
     return np.sum(terms * np.exp(-q * distance), axis = -1)
 
-def absorptionReflection(kd: np.ndarray, kind: str = 'piston', distance: float = 0.0) -> np.ndarray:
+def absorptionReflection(kd: np.ndarray, kind: str = 'piston', distance: float = 0.0,
+                         returnTime: float | None = None, phase: bool = False) -> np.ndarray:
 
     '''
 
@@ -402,15 +411,38 @@ def absorptionReflection(kd: np.ndarray, kind: str = 'piston', distance: float =
     balance of the arriving wave, its full reflection from the face and the paddle's own waves, with
     the near field, gives it in closed form.
 
+    With a return time tau (`Paddle`'s `returnTime`), the correction X_c obeys dX_c/dt = -G eta -
+    X_c / tau, so at frequency omega the paddle moves at -G f eta with f = i omega tau / (1 + i omega
+    tau): the balance is the same with the gain G f.
+
+    Parameters:
+    -----------
+    kd : np.ndarray
+        Wavenumber times the depth at the paddle [-]
+    kind : str
+        'piston' or 'flap'
+    distance : float
+        Where the surface is read, in depths in front of the face [-]
+    returnTime : float | None
+        The return time tau over sqrt(d / g) [-]; None for none
+    phase : bool
+        Return the complex share, the wave sent back over the arriving wave at the face (e^{i omega
+        t}), rather than its magnitude
+
     '''
 
     kd = np.asarray(kd, dtype = float)
     omega = np.sqrt(kd * np.tanh(kd))                                # over sqrt(g / d)
     gain = (2.0 if kind == 'flap' else 1.0) / omega
+    if returnTime is not None:
+        # The return's share of the correction at this frequency, e^{i omega t} as the balance takes it
+        gain = gain * (1j * omega * returnTime / (1.0 + 1j * omega * returnTime))
     made = transferFunction(kd, kind)
     felt = made * np.exp(-1j * kd * distance) - 1j * nearField(kd, kind, distance)
 
-    return np.abs(1.0 - 2.0 * gain * made * np.cos(kd * distance) / (1.0 + gain * felt))
+    share = 1.0 - 2.0 * gain * made * np.cos(kd * distance) / (1.0 + gain * felt)
+
+    return share if phase else np.abs(share)
 
 def dampingReflection(length: float, strength: float, blend: Callable = np.square) -> float:
 
@@ -876,8 +908,12 @@ class Paddle:
     this one. For a flap the paddle moves at twice that at the still-water level, since a flap's mean
     velocity is half its velocity there. That gain is pySurf's own step: Schäffer and Klopman treat
     the piston only, and the flap's absorption is not validated. The correction is integrated with no
-    pull back toward the rest place, which Schäffer and Klopman and Altomare et al. add for long
-    runs; it held over the 12 to 18 periods of the validation runs. The surface is
+    pull back toward the rest place by default, as in the validation runs of 12 to 18 periods. With
+    `returnTime` tau it is pulled back as Schäffer and Klopman and Altomare et al. pull theirs, so a
+    long run cannot walk the paddle away: dX_c/dt = u_c - X_c / tau, a leaky integration that leaves
+    a wave of frequency omega the share omega tau / sqrt(1 + omega^2 tau^2) of its correction
+    (`absorptionReflection` with its `returnTime`). A tau of 10 periods of the longest wave to absorb
+    keeps 99.99 percent of that wave's correction and turns it by 0.9 degrees. The surface is
     read from the mass of the water column in front of the face, through a cubic B-spline window
     eight spacings wide that follows the face: the window's weights over a lattice sum to a
     constant, so the lattice leaves no ripple in the reading, and the still water's column at the
@@ -929,14 +965,18 @@ class Paddle:
     absorbing : bool
         Take in the waves that come back to the paddle. The water must stand still in front of it
         when it is made, and the signal must give the surface it makes, faceElevation(t, distance) [m]
+    returnTime : float | None
+        The absorbing paddle's return time tau [s]: its correction is pulled back toward the rest
+        place over tau; None integrates it freely
     gravity : float
         [m/s^2], for the absorption
 
     Raises:
     -------
     InvalidInputError : For an unknown kind, a boundary without an offshore wall, a rest face behind
-        the bed's start, a flap's arm that is not positive, fluid behind the face at `time`, or an
-        absorbing paddle without water in front of it or whose signal has no faceElevation.
+        the bed's start, a flap's arm that is not positive, fluid behind the face at `time`, an
+        absorbing paddle without water in front of it or whose signal has no faceElevation, or a
+        return time that is not positive or is given to a paddle that does not absorb.
 
     '''
 
@@ -945,8 +985,11 @@ class Paddle:
 
     def __init__(self, boundary: BedBoundary, particles: ParticleSystem, motion, kind: str = 'piston',
                  restX: float | None = None, armLength: float | None = None, time: float = 0.0,
-                 absorbing: bool = False, gravity: float = constants.gravity) -> None:
+                 absorbing: bool = False, gravity: float = constants.gravity, returnTime: float | None = None) -> None:
 
+        if returnTime is not None and not (absorbing and float(returnTime) > 0.0):
+            raise InvalidInputError('A return time must be positive, and only an absorbing paddle takes one.',
+                                    parameterName = 'returnTime', value = returnTime, validRange = '> 0, with absorbing')
         if kind not in ('piston', 'flap'):
             raise InvalidInputError(f'Unknown paddle {kind!r}.', parameterName = 'kind', value = kind,
                                     validRange = "'piston' or 'flap'")
@@ -1003,7 +1046,8 @@ class Paddle:
                 # the depth is its velocity at the signal's height times d / (2 arm)
                 gain *= 2.0 * armLength / stillDepth
             self._startAbsorption({'stillDepth': stillDepth, 'stillColumn': stillColumn, 'gain': gain,
-                                   'correction': 0.0, 'correctionSpeed': 0.0})
+                                   'correction': 0.0, 'correctionSpeed': 0.0,
+                                   'returnTime': None if returnTime is None else float(returnTime)})
 
     @classmethod
     def fromState(cls, boundary: BedBoundary, motion, state: dict) -> Paddle:
@@ -1043,8 +1087,8 @@ class Paddle:
     def _startAbsorption(self, absorption: dict | None) -> None:
         '''
         The absorption's state: the still water's depth [m] and column (`columnMass`) at the face,
-        the gain [1/s], and the paddle's correction to the signal [m] and its speed [m/s]. None
-        for a paddle that only follows its signal.
+        the gain [1/s], the paddle's correction to the signal [m] and its speed [m/s], and the
+        return time [s] or None. None for a paddle that only follows its signal.
         '''
         self.absorption = dict(absorption) if absorption is not None else None
         self.measured = self.target = 0.0                                # [m], the surface at the face at the last step, and the signal's
@@ -1099,9 +1143,14 @@ class Paddle:
         absorption = self.absorption
         self.measured = absorption['stillDepth'] * (columnMass / absorption['stillColumn'] - 1.0)
         self.target = float(self.motion.faceElevation(time, self.gaugeDistance))
-        absorption['correctionSpeed'] = -absorption['gain'] * (self.measured - self.target)
-        # Integrated freely, with no pull back toward the rest place (see the class docstring)
-        absorption['correction'] += absorption['correctionSpeed'] * timeStep
+        speed = -absorption['gain'] * (self.measured - self.target)
+        # Without a return time the correction is integrated freely; with one it leaks back toward
+        # the rest place (see the class docstring). A checkpoint written before the option holds none.
+        returnTime = absorption.get('returnTime')
+        if returnTime is not None:
+            speed -= absorption['correction'] / returnTime
+        absorption['correctionSpeed'] = speed
+        absorption['correction'] += speed * timeStep
 
     def wallState(self, time: float) -> dict:
 

@@ -25,7 +25,9 @@ Check 5 of item 18, set before building:
 The absorbing paddle (18c): its reading of the surface at the face against water raised by whole
 rows and slid by parts of a spacing, the device's reading against the host's, its move against the
 long-wave law, and a run that repeats and resumes bit for bit. How well it absorbs is check 6, run
-in validation/waveMaker.
+in validation/waveMaker. With a return time its correction follows the leaky integrator step for
+step under a held surface error, and to its frequency response under a sinusoidal one; a state
+written without the return time takes the paddle up with none.
 
 Sean Bowman [12/01/2026]
 
@@ -33,6 +35,7 @@ Sean Bowman [12/01/2026]
 
 import math
 import pickle
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -375,9 +378,10 @@ def testAPaddleDrivesOnlyItsOwnBoundary():
 # -- Absorption -- #
 #----------------------------------------------------------------------#
 
-def absorbingChannel(kind: str) -> tuple[BedBoundary, ParticleSystem, Paddle]:
+def absorbingChannel(kind: str, returnTime: float | None = None) -> tuple[BedBoundary, ParticleSystem, Paddle]:
     boundary, particles = channel(fluidFrom = 0.25)
-    return boundary, particles, Paddle(boundary, particles, waveMotion(kind), kind, restX = 0.25, absorbing = True)
+    return boundary, particles, Paddle(boundary, particles, waveMotion(kind), kind, restX = 0.25, absorbing = True,
+                                       returnTime = returnTime)
 
 def testTheSurfaceAtTheFaceReadsTheWaterInFrontOfIt():
 
@@ -412,6 +416,63 @@ def testAnAbsorbingPaddleMovesByTheLongWaveLaw(kind, share):
         assert wall['shift'] == pytest.approx(place, rel = 1e-12)
     else:
         assert math.tan(wall['tilt']) * depth == pytest.approx(place, rel = 1e-12)
+
+def testAReturningPaddleLeaksItsCorrectionBack():
+
+    '''
+
+    A surface error e held at the face: the correction steps as X_{n+1} = X_n + dt (u - X_n / tau),
+    u = -G e, so X_n = u tau (1 - (1 - dt / tau)^n), settling at u tau where the free paddle's grows
+    without end.
+
+    '''
+
+    returnTime, timeStep, steps = 0.5, 1e-3, 3000
+    _, _, paddle = absorbingChannel('piston', returnTime)
+    _, _, free = absorbingChannel('piston')
+    column = paddle.absorption['stillColumn'] * 1.02
+    for _ in range(steps):
+        paddle.absorb(0.0, timeStep, column)
+        free.absorb(0.0, timeStep, column)
+    speed = -math.sqrt(constants.gravity / depth) * (0.02 * depth - float(paddle.motion.faceElevation(0.0, 4.0 * spacing)))
+
+    assert paddle.absorption['correction'] == pytest.approx(speed * returnTime * (1.0 - (1.0 - timeStep / returnTime)**steps),
+                                                            rel = 1e-9)
+    assert paddle.absorption['correction'] == pytest.approx(speed * returnTime, rel = 0.003)
+    assert free.absorption['correction'] == pytest.approx(speed * timeStep * steps, rel = 1e-9)
+    assert paddle.state['absorption']['returnTime'] == returnTime
+
+def testAReturningPaddlesCorrectionFollowsItsFrequencyResponse():
+
+    '''A sinusoidal surface error of frequency omega: the correction's amplitude settles at G e / |i omega + 1 / tau|.'''
+
+    returnTime, omega = 0.3, 2.0 * math.pi
+    _, _, paddle = absorbingChannel('piston', returnTime)
+    paddle.motion = SimpleNamespace(faceElevation = lambda time, distance: 0.0)
+    still, steps, timeStep = paddle.absorption['stillColumn'], 8000, 1e-3
+    corrections = []
+    for step in range(steps):
+        paddle.absorb(step * timeStep, timeStep, still * (1.0 + 0.01 * math.sin(omega * step * timeStep)))
+        corrections.append(paddle.absorption['correction'])
+    # The last two periods, past the start's transient (5 tau)
+    settled = np.array(corrections[-2000:])
+    gain = math.sqrt(constants.gravity / depth)
+
+    assert 0.5 * np.ptp(settled) == pytest.approx(gain * 0.01 * depth / abs(1j * omega + 1.0 / returnTime), rel = 0.005)
+
+def testAReturnTimeNeedsAnAbsorbingPaddleAndAnOldStateTakesNone():
+
+    boundary, particles = channel(fluidFrom = 0.25)
+    with pytest.raises(InvalidInputError):
+        Paddle(boundary, particles, waveMotion('piston'), 'piston', restX = 0.25, returnTime = 1.0)
+    with pytest.raises(InvalidInputError):
+        Paddle(boundary, particles, waveMotion('piston'), 'piston', restX = 0.25, absorbing = True, returnTime = 0.0)
+    _, _, paddle = absorbingChannel('piston')
+    state = paddle.state
+    del state['absorption']['returnTime']
+    restored = Paddle.fromState(boundary, waveMotion('piston'), state)
+    restored.absorb(0.0, 1e-3, restored.absorption['stillColumn'] * 1.01)
+    assert restored.absorption['correction'] == pytest.approx(restored.absorption['correctionSpeed'] * 1e-3, rel = 1e-12)
 
 def testAnAbsorbingPaddleNeedsWaterAndTheSignalsSurface():
 

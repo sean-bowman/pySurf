@@ -40,9 +40,34 @@ from 7 to 10 T; from 11 T the standing wave breaks up over the whole depth (`sta
 paddle follows the disturbed surface, up to 0.14 d from rest. The runs without the correction are
 readings added after that, and stay clean to the end.
 
-    python absorption.py <kd> [--control] [--noContinuityCorrection] [--perDepth 32] [--periods 18]
+The return time (`Paddle(returnTime = tau)`), runs without the continuity correction. Criteria, set
+before the runs (2026-12-11): at tau = 10 T, the leaving wave within 1 point of the run without a
+return, which theory moves by under 0.1 point; at tau = T/4, within 2 points of the theory with the
+return (`absorptionReflection(..., returnTime)`), where the runs without a return sit within 0.5
+point of theirs. Recorded (2026-12-11), the leaving wave over its target and the face's mean place
+over the last four periods:
 
-Writes results/absorption_<kd>[_control][_noCorrection].json, and the surface over the tank through
+    kd     tau      theory   leaving   change    verdict      mean face
+    0.5    none     0.983    0.978                            -0.0111 d
+    0.5    10 T     0.984    0.985     +0.7 pt   pass         -0.0095 d
+    0.5    T/4      1.043    1.062     +1.9 pt   pass         -0.0016 d
+    1.0    none     0.953    0.954                            -0.0137 d
+    1.0    10 T     0.953    0.957     +0.3 pt   pass         -0.0106 d
+    1.0    T/4      1.022    1.144     +12.2 pt  fails        -0.0010 d
+
+A return of ten periods leaves the absorption as it was. A return of a quarter period, which tests
+the theory rather than a setting anyone would use, sends back 19 and 36 percent of the arriving wave
+by theory, and at kd = 1.0 the tank reads 12 points above it: the resonant tank's steady wave
+1 / |1 - K exp(-2ikL)| turns sharply with K's phase when |K| is large, so a small error in that
+phase, or in the model's wavelength, moves the reading far (the likely cause; the records hold
+magnitudes only, so it is not isolated). Over 18 periods the free paddle drifts 0.011 and 0.014 d
+back from rest at kd = 0.5 and 1.0; ten periods of return hold it to 0.010 and 0.011 d, still
+settling, and a quarter period to 0.002 and 0.001 d.
+
+    python absorption.py <kd> [--control] [--noContinuityCorrection] [--perDepth 32] [--periods 18]
+                              [--returnPeriods tau/T]
+
+Writes results/absorption_<kd>[_control][_noCorrection][_return<tau/T>].json, and the surface over the tank through
 the run to temp/item18/ under the same name for the figures. `--noContinuityCorrection` runs without
 the continuity equation's kernel gradient correction: a reading, not the check.
 
@@ -55,19 +80,25 @@ import math
 
 import numpy as np
 
-from common import (depth, perPeriod, restX, runPaddleTank, saveFields, separatedWaves, writeRecord)
+from common import (depth, perPeriod, restX, runPaddleTank, saveFields, separatedWaves, wavelengthAndPeriod, writeRecord)
+from pysurf import constants
 from pysurf.waveMakers import absorptionReflection
 
 heightRatio = 0.05
 readPeriods = 4
 
-def run(kd: float, absorbing: bool, perDepth: int, periods: float, correction: bool = True) -> dict:
+def run(kd: float, absorbing: bool, perDepth: int, periods: float, correction: bool = True,
+        returnPeriods: float | None = None) -> dict:
 
     spacing = depth / perDepth
     length = restX + round(8.0 * math.pi * depth / spacing) * spacing
-    name = f'absorption_{kd:g}' + ('' if absorbing else '_control') + ('' if correction else '_noCorrection')
+    name = (f'absorption_{kd:g}' + ('' if absorbing else '_control') + ('' if correction else '_noCorrection')
+            + ('' if returnPeriods is None else f'_return{returnPeriods:g}'))
+    period = wavelengthAndPeriod(kd)[1]
+    returnTime = None if returnPeriods is None else returnPeriods * period
     tank = runPaddleTank(kd, length, periods, perDepth, heightRatio, absorbing,
-                         label = f'kd {kd:g} {"absorbing" if absorbing else "control"}', continuityCorrection = correction)
+                         label = f'kd {kd:g} {"absorbing" if absorbing else "control"}', continuityCorrection = correction,
+                         returnTime = returnTime)
     wavelength, period = tank['wavelength'], tank['period']
     gauges = restX + np.array([3.0 * depth, 3.0 * depth + wavelength / 10.0, 3.0 * depth + wavelength / 4.0])
     count = tank['times'].size
@@ -78,14 +109,20 @@ def run(kd: float, absorbing: bool, perDepth: int, periods: float, correction: b
         history.append({'time': (end - perPeriod) / perPeriod, 'leaving': sent, 'arriving': arriving})
     sent, arriving = separatedWaves(tank, gauges, slice(count - readPeriods * perPeriod, count))
     faces = tank['faces']
-    predicted = float(absorptionReflection(kd, 'piston', tank['paddle'].gaugeDistance / depth))
-    checked = kd == 0.5 and absorbing and correction
+    timeScale = math.sqrt(depth / constants.gravity)
+    share = complex(absorptionReflection(kd, 'piston', tank['paddle'].gaugeDistance / depth,
+                                         None if returnTime is None else returnTime / timeScale, phase = True))
+    predicted = abs(share)
+    # The steady wave in the resonant tank, 1 / (1 - K exp(-2ikL)), L from the rest face to the far wall
+    leavingTheory = 1.0 / abs(1.0 - share * np.exp(-2j * kd * (length - restX) / depth))
+    checked = kd == 0.5 and absorbing and correction and returnPeriods is None
 
     record = {'kd': kd, 'absorbing': absorbing, 'perDepth': perDepth, 'heightRatio': heightRatio, 'period': period,
               'wavelength': wavelength, 'tankLength': length - restX, 'runPeriods': periods, 'steps': tank['steps'],
               'fluidParticles': tank['fluidParticles'], 'wallTime': tank['wallTime'],
               'leavingOverTarget': sent, 'arrivingOverTarget': arriving, 'readPeriods': readPeriods,
-              'continuityCorrection': correction,
+              'continuityCorrection': correction, 'returnPeriods': returnPeriods,
+              'theoryLeaving': leavingTheory if absorbing else None,
               'criterion': 'leaving within 10 percent of the target at kd 0.5, absorbing' if checked else 'none: a reading',
               'passes': bool(abs(sent - 1.0) <= 0.1) if checked else None,
               'theoryReflection': predicted if absorbing else 1.0,
@@ -109,6 +146,8 @@ if __name__ == '__main__':
                         help = "run without the continuity equation's kernel gradient correction")
     parser.add_argument('--perDepth', type = int, default = 32)
     parser.add_argument('--periods', type = float, default = 18.0)
+    parser.add_argument('--returnPeriods', type = float, default = None,
+                        help = "the absorbing paddle's return time, in wave periods")
     arguments = parser.parse_args()
     run(arguments.kd, not arguments.control, arguments.perDepth, arguments.periods,
-        not arguments.noContinuityCorrection)
+        not arguments.noContinuityCorrection, arguments.returnPeriods)
