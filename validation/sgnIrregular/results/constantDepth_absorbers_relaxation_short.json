@@ -1,0 +1,23 @@
+{
+ "check": "absorbers",
+ "absorber": "relaxation",
+ "signal": "short",
+ "width": 103.11260748050441,
+ "reflectionCoefficient": 0.007844883076943036,
+ "band": [
+  0.26,
+  1.09375
+ ],
+ "gauges": [
+  133.1126074805044,
+  133.6826074805044,
+  134.3126074805044,
+  135.0126074805044,
+  136.0126074805044
+ ],
+ "incidentHeight": 0.019522191326502826,
+ "reflectedHeight": 0.0001531493083621261,
+ "resolvedBins": 192,
+ "cellSize": 0.04472276290336242,
+ "wallClockSeconds": 2358.451491799904
+}

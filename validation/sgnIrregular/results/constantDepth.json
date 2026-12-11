@@ -1,0 +1,84 @@
+{
+ "run": "validation/sgnIrregular/constantDepth.py read",
+ "verdicts": {
+  "2 spectrum height": {
+   "value": 0.012608858981860038,
+   "bound": 0.03,
+   "passes": true
+  },
+  "2 spectrum bands": {
+   "value": 0.03645927820251349,
+   "bound": 0.1,
+   "passes": true
+  },
+  "3 B2 tenth mean": {
+   "value": -0.05894631883677848,
+   "bound": 0.1,
+   "passes": true
+  },
+  "3 B2 tenth spread": {
+   "value": 0.12620048561441521,
+   "bound": 0.2,
+   "passes": true
+  },
+  "3 B3 tenth mean": {
+   "value": -0.056120117775217526,
+   "bound": 0.1,
+   "passes": true
+  },
+  "3 B3 tenth spread": {
+   "value": 0.11260678472540898,
+   "bound": 0.2,
+   "passes": true
+  },
+  "4 sponge long": {
+   "value": 4.058911388804442e-06,
+   "bound": 0.05,
+   "passes": true
+  },
+  "4 sponge short": {
+   "value": 0.007844409010091171,
+   "bound": 0.05,
+   "passes": true
+  },
+  "4 relaxation long": {
+   "value": 3.6359471820093754e-06,
+   "bound": 0.05,
+   "passes": true
+  },
+  "4 relaxation short": {
+   "value": 0.007844883076943036,
+   "bound": 0.05,
+   "passes": true
+  }
+ },
+ "reported": {
+  "droppedVariance": 0.011917344373764936,
+  "maximumFrequency": 1.09375,
+  "B2tenth_uncorrected": {
+   "meanOverSharmaDean": 1.208486919398798,
+   "spread": 1.1717101297605632
+  },
+  "B2_corrected": {
+   "meanOverSharmaDean": 0.741689943567938,
+   "spread": 0.7972167463240105
+  },
+  "B2_uncorrected": {
+   "meanOverSharmaDean": 0.9869829326328897,
+   "spread": 1.2448108858712572
+  },
+  "B3tenth_uncorrected": {
+   "meanOverSharmaDean": 1.212869223844125,
+   "spread": 1.1635097105495364
+  },
+  "B3_corrected": {
+   "meanOverSharmaDean": 0.5711877369767511,
+   "spread": 1.0436534046660981
+  },
+  "B3_uncorrected": {
+   "meanOverSharmaDean": 0.9116767508907034,
+   "spread": 1.482504395115845
+  }
+ },
+ "passes": true
+}

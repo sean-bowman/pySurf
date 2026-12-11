@@ -1,0 +1,22 @@
+{
+ "check": "absorbers",
+ "absorber": "sponge",
+ "signal": "long",
+ "width": 103.11260748050441,
+ "reflectionCoefficient": 4.058911388804442e-06,
+ "band": [
+  0.021,
+  0.063
+ ],
+ "gauges": [
+  133.1126074805044,
+  140.0126074805044,
+  149.1126074805044,
+  156.1126074805044
+ ],
+ "incidentHeight": 0.00707032704569624,
+ "reflectedHeight": 2.869783096834853e-08,
+ "resolvedBins": 7,
+ "cellSize": 0.2,
+ "wallClockSeconds": 107.9643355999142
+}
