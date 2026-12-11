@@ -317,7 +317,7 @@ class PeelingWave:
         for m in range(2 * self.bufferPlanes + 1):
             frame = restart.frameAt(recorded[last - m])
             self.fields.append(FlowField(frame.surface, frame.potential, solver.bed, solver.config.surfaceSpacing,
-                                         solver.stillWaterLevel, solver.config.gravity, constants.freshwaterDensity))
+                                         solver.stillWaterLevel, solver.config.gravity, self.density))
 
     def _evaluate(self, phase: int, local: np.ndarray, velocity: np.ndarray | None = None,
                   density: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
@@ -332,7 +332,7 @@ class PeelingWave:
 
         flow = self.fields[phase]
         result = np.zeros((len(local), 3)) if velocity is None else velocity.copy()
-        weight = np.full(len(local), constants.freshwaterDensity) if density is None else density.copy()
+        weight = np.full(len(local), self.density) if density is None else density.copy()
         wet = flow.inside(local)
         if np.any(wet):
             planar = flow.velocity(local[wet])
@@ -341,7 +341,7 @@ class PeelingWave:
             result[wet, 1] = -self.spanwiseScale * self.shear * (planar[:, 0] + rate / self.incidentSpeed)
             result[wet, 2] = planar[:, 1]
             pressure = np.maximum(flow.pressure(local[wet], planar), 0.0)
-            weight[wet] = taitDensity(pressure, constants.freshwaterDensity, self.soundSpeed)
+            weight[wet] = taitDensity(pressure, self.density, self.soundSpeed)
 
         return result, weight
 
@@ -375,7 +375,7 @@ class PeelingWave:
                                             context = {'limit': limit})
         for phase in range(top + 1):
             pressure = boundaryPressure(self.fields[phase], self.window, self._profile, self.spacing)
-            template['bed'][phase] = taitDensity(pressure, constants.freshwaterDensity, self.soundSpeed)
+            template['bed'][phase] = taitDensity(pressure, self.density, self.soundSpeed)
         self._template = template
 
     def _templateState(self, plane: int, phase: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -450,7 +450,7 @@ class PeelingWave:
         local = np.column_stack([sides[:count, 0] - self.shear * sides[:count, 1], sides[:count, 2]])
         pressure = boundaryPressure(self.fields[0], self.window, local, self.spacing)
         members = self.boundary._start + rows * size + np.arange(count)
-        self.particles.densities[members] = taitDensity(pressure, constants.freshwaterDensity, self.soundSpeed)
+        self.particles.densities[members] = taitDensity(pressure, self.density, self.soundSpeed)
 
     def _restPotentialEnergy(self, row: int) -> float:
 
@@ -461,7 +461,7 @@ class PeelingWave:
         under = np.minimum(bed.elevation(x), level)
         column = 0.5 * (level**2 - under**2)
 
-        return constants.freshwaterDensity * constants.gravity * float(np.sum(0.5 * (column[1:] + column[:-1]) * np.diff(x)))
+        return self.density * constants.gravity * float(np.sum(0.5 * (column[1:] + column[:-1]) * np.diff(x)))
 
     def _recordFrame(self) -> None:
 
@@ -516,6 +516,11 @@ class PeelingWave:
         return (plane + 0.5) * self.spacing
 
     # -- Public Methods -- #
+    @property
+    def density(self) -> float:
+        '''The water's density [kg/m^3]: the overturning wave's (`OverturningWave.water`), pure water's at 20 degC by default.'''
+        return constants.waterDensity(getattr(self.wave, 'water', None))
+
     def build(self) -> None:
 
         '''
@@ -526,7 +531,7 @@ class PeelingWave:
         '''
 
         wave, d, s = self.wave, self.depth, self.spacing
-        rho = constants.freshwaterDensity
+        rho = self.density
         self.incidentSpeed = self._measureIncidentSpeed()
         self._restartToImpact()
         impact = self.fields[0]

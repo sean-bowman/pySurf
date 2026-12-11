@@ -179,6 +179,10 @@ class SurfaceBreakingWave:
         the model is no longer Froude-similar, so `depth` is the real depth in meters
     manningCoefficient : float
         Manning's n [s/m^(1/3)], for `bedFriction = 'manning'`
+    water : Water | None
+        The water's temperature and salinity (`constants.Water`), whose kinematic viscosity sets the
+        smooth bed's friction (`bedFriction = 'smooth'`); None for pure water at 20 degC
+        (`constants.freshwaterKinematicViscosity`). Without the smooth law it changes nothing
 
     '''
 
@@ -186,7 +190,7 @@ class SurfaceBreakingWave:
     def __init__(self, depth: float = 1.0, waveHeight: float = 0.3, beachSlope: float = 1.0 / 35.0,
                  cellsPerDepth: int = 50, frameInterval: float = 0.05, runupAllowance: float = 0.8,
                  endTime: float | None = None, breakingAngle: float = 30.0, bedFriction: str = 'none',
-                 manningCoefficient: float = 0.0) -> None:
+                 manningCoefficient: float = 0.0, water: constants.Water | None = None) -> None:
 
         self.depth = depth                          # [m]
         self.waveHeight = waveHeight                # [m]
@@ -198,6 +202,7 @@ class SurfaceBreakingWave:
         self.breakingAngle = breakingAngle          # [deg]
         self.bedFriction = bedFriction
         self.manningCoefficient = manningCoefficient    # [s/m^(1/3)]
+        self.water = water
 
         # Water shallower than this fraction of the depth is carried without dispersion
         self.dispersiveDepthRatio = 0.05
@@ -298,7 +303,8 @@ class SurfaceBreakingWave:
         # did on Tissier et al.'s plane beach, so the bore-strength termination is off
         config = SgnConfig(cellSize = self.cellSize, dryDepth = 1e-5 * d, dispersiveDepth = self.dispersiveDepthRatio * d,
                            breakingAngle = self.breakingAngle, terminationFroude = 0.0, bedFriction = self.bedFriction,
-                           manningCoefficient = self.manningCoefficient)
+                           manningCoefficient = self.manningCoefficient,
+                           kinematicViscosity = constants.waterKinematicViscosity(self.water))
         self.solver = SgnSolver(self.bathymetry, config)
 
         x, bed = self.solver.x, self.solver.bed
