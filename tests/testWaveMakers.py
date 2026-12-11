@@ -444,6 +444,28 @@ def testTheAbsorptionReflectionSolvesTheWaveBalance(kind, kd, distance):
 
     assert float(absorptionReflection(kd, kind, distance)) == pytest.approx(abs(leaving), rel = 1e-10)
 
+@pytest.mark.parametrize('kd, returnTime', [(0.5, 3.0), (1.0, 0.7), (2.0, 20.0)])
+def testAReturnTimeScalesTheGainInTheWaveBalance(kd, returnTime):
+
+    # The balance of the free paddle with the gain times f = i omega tau / (1 + i omega tau)
+    omega = math.sqrt(kd * math.tanh(kd))
+    share = 1j * omega * returnTime / (1.0 + 1j * omega * returnTime)
+    distance = 0.0625
+    made, held = float(transferFunction(kd, 'piston')), float(nearField(kd, 'piston', distance))
+    out, back = np.exp(-1j * kd * distance), np.exp(1j * kd * distance)
+    system = np.array([[-made / omega, 1.0], [1.0 - 1j * share * held / omega, share * out]], dtype = complex)
+    _, leaving = np.linalg.solve(system, np.array([1.0, -share * back]))
+
+    assert complex(absorptionReflection(kd, 'piston', distance, returnTime, phase = True)) == pytest.approx(leaving, rel = 1e-10)
+
+def testALongReturnTimeAbsorbsAsTheFreePaddleAndAShortOneNotAtAll():
+
+    kd = np.linspace(0.2, 2.5, 12)
+    assert absorptionReflection(kd, 'piston', 0.1, 1e9) == pytest.approx(absorptionReflection(kd, 'piston', 0.1), abs = 1e-8)
+    assert absorptionReflection(kd, 'piston', 0.1, 1e-9) == pytest.approx(np.ones_like(kd), rel = 1e-7)
+    # A paddle that returns sends back more than one that does not
+    assert np.all(absorptionReflection(kd, 'piston', 0.1, 5.0) > absorptionReflection(kd, 'piston', 0.1))
+
 def testAPistonAbsorbsLongWavesWhole():
 
     assert float(absorptionReflection(1e-3)) < 1e-6
