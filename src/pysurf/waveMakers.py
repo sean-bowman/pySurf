@@ -45,9 +45,13 @@ Madsen, O.S. (1971) -- On the generation of long waves, J. Geophys. Res. 76(36),
 Schäffer, H.A. & Skourup, J. (1996) -- Active absorption of multidirectional waves, Proc. 25th Int.
     Conf. Coastal Engineering, 55-66 (the balance at an absorbing paddle).
 Schäffer, H.A. & Klopman, G. (2000) -- Review of multidirectional active wave absorption methods,
-    J. Waterway, Port, Coastal, Ocean Eng. 126(2), 88-97 (the long-wave absorption law).
+    J. Waterway, Port, Coastal, Ocean Eng. 126(2), 88-97 (the long-wave absorption law at a piston,
+    their eq. 1).
 Domínguez, J.M. et al. (2022) -- DualSPHysics: from fluid dynamics to multiphysics problems, Comput.
-    Particle Mech. 9, 867-895 (the same law in a particle model).
+    Particle Mech. 9, 867-895 (the same law in a particle model, their eq. 45).
+Altomare, C., Domínguez, J.M., Crespo, A.J.C., González-Cao, J., Suzuki, T., Gómez-Gesteira, M. &
+    Troch, P. (2017) -- Long-crested wave generation and absorption for SPH-based DualSPHysics model,
+    Coastal Eng. 127, 37-54 (Madsen's second-order stroke in a particle model, their eq. 9).
 Perić, R. & Abdel-Maksoud, M. (2018) -- Analytical prediction of reflection coefficients for wave
     absorbing layers in flow simulations of regular free-surface waves, Ocean Eng. 147, 132-147.
 Dean, R.G. & Dalrymple, R.A. (1991) -- Water Wave Mechanics for Engineers and Scientists, ch. 6
@@ -181,7 +185,8 @@ def madsenStroke(height: float, kd: float, depth: float) -> float:
 
         S2 = S H (3 / (4 sinh^2 kd) - n / 2) / (4 d n),    n = (1 + 2kd / sinh 2kd) / 2,
 
-    S = H / (H/S)_Biesel. Negative past kd = 1.157, where it moves in antiphase.
+    S = H / (H/S)_Biesel. Negative past kd = 1.157, where it moves in antiphase. It is the stroke
+    DualSPHysics uses, Altomare et al.'s (2017) eq. 9 with n m1 = tanh kd.
 
     '''
 
@@ -209,7 +214,8 @@ class PistonWaveMaker:
     radiates by linear theory at 2 omega a free wave equal and opposite to that one (his eq. 26), so
     the wave leaves as a Stokes second-order wave of permanent form. S2 changes sign at kd = 1.157:
     in deeper water the second harmonic moves in antiphase. The theory holds while the Stokes
-    second-order wave does, a L^2 / d^3 < 4 pi^2 / 3 with a = H / 2 (Madsen's eq. 22).
+    second-order wave does, a L^2 / d^3 < 4 pi^2 / 3 with a = H / 2 (Madsen's eq. 22), the limit
+    H L^2 / d^3 < 8 pi^2 / 3 Altomare et al. (2017) give for the same stroke (their eq. 9).
 
     Parameters:
     -----------
@@ -391,9 +397,10 @@ def absorptionReflection(kd: np.ndarray, kind: str = 'piston', distance: float =
 
     The share of an arriving wave's amplitude that an absorbing `Paddle` sends back, by linear
     theory: the paddle moves at -G eta, eta the surface `distance` depths in front of it and G the
-    long-wave gain, sqrt(g / d) for a piston and twice that for a flap. Schäffer and Skourup's
-    (1996) balance of the arriving wave, its full reflection from the face and the paddle's own
-    waves, with the near field, gives it in closed form.
+    long-wave gain: sqrt(g / d) for a piston (Schäffer and Klopman 2000, eq. 1), and twice that for
+    a flap, pySurf's own step, since the paper treats the piston only. Schäffer and Skourup's (1996)
+    balance of the arriving wave, its full reflection from the face and the paddle's own waves, with
+    the near field, gives it in closed form.
 
     '''
 
@@ -850,7 +857,6 @@ class ProgramPaddleMotion:
 # -- Paddle in the Particle Model -- #
 #----------------------------------------------------------------------#
 
-
 class Paddle:
 
     '''
@@ -865,8 +871,13 @@ class Paddle:
 
         u_c = -sqrt(g / d) eta_r
 
-    for a piston (Schäffer and Klopman 2000; Domínguez et al. 2022, eq. 45), and twice that at the
-    still-water level for a flap, whose mean velocity is half its velocity there. The surface is
+    for a piston (Schäffer and Klopman 2000, eq. 1; Domínguez et al. 2022, eq. 45). Altomare et al.'s
+    (2017) eqs. 12 to 15 print the correction with the opposite sign; the absorption check measured
+    this one. For a flap the paddle moves at twice that at the still-water level, since a flap's mean
+    velocity is half its velocity there. That gain is pySurf's own step: Schäffer and Klopman treat
+    the piston only, and the flap's absorption is not validated. The correction is integrated with no
+    pull back toward the rest place, which Schäffer and Klopman and Altomare et al. add for long
+    runs; it held over the 12 to 18 periods of the validation runs. The surface is
     read from the mass of the water column in front of the face, through a cubic B-spline window
     eight spacings wide that follows the face: the window's weights over a lattice sum to a
     constant, so the lattice leaves no ripple in the reading, and the still water's column at the
@@ -985,9 +996,11 @@ class Paddle:
             if stillColumn <= 0.0:
                 raise InvalidInputError('An absorbing paddle needs water in front of it.', parameterName = 'restX',
                                         value = restX, validRange = f'the face within {self.columnWidth} spacings of the fluid')
+            # Schäffer and Klopman's (2000) eq. 1 at a piston's face: U = -sqrt(g / h) zeta
             gain = math.sqrt(gravity / stillDepth)
             if kind == 'flap':
-                # The flap's mean velocity over the depth is its velocity at the signal's height times d / (2 arm)
+                # pySurf's own step (the paper gives the piston only): the flap's mean velocity over
+                # the depth is its velocity at the signal's height times d / (2 arm)
                 gain *= 2.0 * armLength / stillDepth
             self._startAbsorption({'stillDepth': stillDepth, 'stillColumn': stillColumn, 'gain': gain,
                                    'correction': 0.0, 'correctionSpeed': 0.0})
@@ -1087,6 +1100,7 @@ class Paddle:
         self.measured = absorption['stillDepth'] * (columnMass / absorption['stillColumn'] - 1.0)
         self.target = float(self.motion.faceElevation(time, self.gaugeDistance))
         absorption['correctionSpeed'] = -absorption['gain'] * (self.measured - self.target)
+        # Integrated freely, with no pull back toward the rest place (see the class docstring)
         absorption['correction'] += absorption['correctionSpeed'] * timeStep
 
     def wallState(self, time: float) -> dict:
