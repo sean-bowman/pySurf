@@ -1,0 +1,34 @@
+{
+ "variant": "switchWideNoStop",
+ "crestDepth_mm": 92,
+ "settings": {
+  "breakingZone": 5.0,
+  "terminationFroude": 0.0
+ },
+ "cellsPerDepth": 40,
+ "heightScale": 1.0,
+ "incidentHeight": 0.06872507663997464,
+ "Kr": 0.28964216996734793,
+ "Kt": 0.6458720508386608,
+ "dissipated": 0.49895670732206826,
+ "flumeKr": 0.192,
+ "flumeKt": 0.796,
+ "flumeDissipated": 0.3295199999999999,
+ "events": [
+  [
+   "start",
+   18.66706592443662,
+   -0.31768490528248705,
+   0.1379714543645617,
+   0.09575500600703324
+  ],
+  [
+   "start",
+   20.32415030439515,
+   -0.3354386100778797,
+   0.13974682484410095,
+   0.09646220640869385
+  ]
+ ],
+ "wallClockSeconds": 76.45446410006844
+}

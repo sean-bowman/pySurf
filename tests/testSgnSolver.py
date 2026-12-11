@@ -13,7 +13,12 @@ from the shallow-water frequency by 15 percent at k d = 1, and the exact SGN sol
 its height and travels at sqrt(g (d + H)). The breaking switch: a solitary wave on a flat bed never
 breaks, and a steep front does. The bed friction: the smooth-wall factor is the laminar sheet's
 96 / Re below the transition and within 2 percent of Colebrook's law above it, and a uniform sheet
-slows as each law's ordinary differential equation gives (laminar, turbulent smooth, Manning).
+slows as each law's ordinary differential equation gives (laminar, turbulent smooth, Manning). The
+breaking closures other than the switch: each term against a closed form or a conservation law
+(the rise rate, Kennedy et al.'s viscosity ramp, the diffusion's flux form, the surface shear of a
+quadratic velocity, the turbulent kinetic energy's decay in still water, the implicit momentum
+step's sum of h u), and the breaking regions on a bore, on a wave falling back, and on a front
+steep enough to flag but rising slowly (a hydraulic jump).
 
 Sean Bowman [10/11/2026]
 
@@ -29,7 +34,9 @@ from pysurf import constants, waveTheory
 from pysurf.bathymetry import Bathymetry
 from pysurf.errors import InvalidInputError
 from pysurf.sgnSolver import (BreakingFront, SgnConfig, SgnSolver, WaveSource, bedFrictionRate, boreFroudeNumber,
-                              dispersiveAcceleration, mirrored, smoothWallFrictionFactor)
+                              breakingRegions, dispersiveAcceleration, eddyDiffusionRate, eddyViscosity,
+                              implicitMomentumDiffusion, mirrored, smoothWallFrictionFactor, surfaceRiseRate,
+                              surfaceShear)
 from pysurf.waveBreaking import profileCrest
 
 g = constants.gravity
@@ -461,3 +468,180 @@ def testFrictionIsOffByDefaultAndAnUnknownLawIsRefused():
         SgnSolver(flat, SgnConfig(cellSize = 0.1, bedFriction = 'chezy'))
     with pytest.raises(InvalidInputError):
         SgnSolver(flat, SgnConfig(cellSize = 0.1, bedFriction = 'manning'))
+
+#----------------------------------------------------------------------#
+# -- Breaking Closures: Eddy Viscosity and Turbulent Kinetic Energy -- #
+#----------------------------------------------------------------------#
+
+def testTheSwitchIsTheDefaultAndAnUnknownBreakingModelIsRefused():
+
+    flat = Bathymetry([0.0, 10.0], [0.0, 0.0], stillWaterLevel = 1.0)
+
+    assert SgnConfig(cellSize = 0.1).breakingModel == 'switch'
+    with pytest.raises(InvalidInputError):
+        SgnSolver(flat, SgnConfig(cellSize = 0.1, breakingModel = 'roller'))
+
+def testTheSurfaceRiseRateIsMinusTheDischargeGradient():
+
+    x = np.linspace(0.0, 2.0 * math.pi, 401)
+    cellSize = x[1] - x[0]
+    depth = np.ones_like(x)
+    depth[:5] = 0.0
+    rate = surfaceRiseRate(depth, np.sin(x), cellSize, 1e-6)
+
+    # Central differences: error sin(x) dx^2 / 6 at most
+    assert rate[6:-1] == pytest.approx(-np.cos(x[6:-1]), abs = cellSize**2 / 6.0 + 1e-12)
+    assert np.all(rate[:6] == 0.0)
+    assert rate[-1] == 0.0
+
+@pytest.mark.parametrize('ratio', [0.5, 1.0, 1.5, 2.0, 3.0])
+def testKennedyViscosityRampsBetweenOneAndTwoThresholds(ratio):
+
+    '''nu = B delta_b^2 h eta_t with B = 0 below eta_t*, rising linearly to 1 at 2 eta_t*.'''
+
+    depth, threshold, mixingLength = 2.0, 0.5, 1.2
+    riseRate = np.full(5, ratio * threshold)
+    viscosity = eddyViscosity(np.full(5, depth), riseRate, np.full(5, threshold), mixingLength)
+    ramp = min(max(ratio - 1.0, 0.0), 1.0)
+
+    # A uniform field passes the three-point filter unchanged
+    assert viscosity == pytest.approx(ramp * mixingLength**2 * depth * ratio * threshold, abs = 1e-15)
+
+def testEddyDiffusionKeepsTheDischargeAndPassesNothingThroughDryCells():
+
+    rng = np.random.default_rng(3)
+    cellSize = 0.1
+    depth = np.ones(60)
+    depth[25:30] = 0.0
+    discharge = rng.normal(size = 60)
+    viscosity = rng.uniform(0.0, 0.1, size = 60)
+    rate = eddyDiffusionRate(depth, discharge, viscosity, cellSize, 1e-6)
+
+    assert np.all(rate[25:30] == 0.0)
+    assert np.sum(rate[:25]) == pytest.approx(0.0, abs = 1e-12)
+    assert np.sum(rate[30:]) == pytest.approx(0.0, abs = 1e-12)
+    # A quadratic discharge under a uniform viscosity: (nu q_x)_x = 2 nu a, exact for the flux form
+    x = cellSize * np.arange(60)
+    rate = eddyDiffusionRate(np.ones(60), 0.3 * x**2, np.full(60, 0.05), cellSize, 1e-6)
+    assert rate[1:-1] == pytest.approx(2.0 * 0.05 * 0.3, rel = 1e-9)
+
+def testTheSurfaceShearOfAQuadraticVelocity():
+
+    '''u = a x^2 under eta = 0.1 m on d = 1 m: u_z^s = -eta u_xx - (d u)_xx = -2 a (eta + d), exactly.'''
+
+    x = np.linspace(0.0, 2.0, 41)
+    cellSize = x[1] - x[0]
+    shear = surfaceShear(np.full_like(x, 1.1), 0.3 * x**2, np.ones_like(x), 1.0, np.ones_like(x, dtype = bool), cellSize)
+
+    assert shear[1:-1] == pytest.approx(-2.0 * 0.3 * 1.1, rel = 1e-9)
+    assert shear[0] == 0.0 and shear[-1] == 0.0
+
+def testTurbulentEnergyDecaysAsTheClosedFormAndStillWaterStaysStill():
+
+    '''
+
+    With no production, no transport and a uniform k, the closure leaves dk/dt = -C_D k^(3/2) / l_t,
+    so k(t) = (1 / sqrt(k0) + C_D t / (2 l_t))^-2; the eddy viscosity it makes must not move the water.
+
+    '''
+
+    flat = Bathymetry([0.0, 10.0], [0.0, 0.0], stillWaterLevel = 1.0)
+    config = SgnConfig(cellSize = 0.05, breakingModel = 'turbulentKineticEnergy')
+    solver = SgnSolver(flat, config)
+    initialEnergy = 0.01
+    solver.turbulentEnergy[:] = initialEnergy
+    for _ in range(1000):
+        solver.step(1e-3)
+    length = config.tkeLength * 1.0
+    exact = (1.0 / math.sqrt(initialEnergy) + config.tkeConstant**3 * solver.time / (2.0 * length))**-2
+
+    assert solver.turbulentEnergy[solver.wet] == pytest.approx(exact, rel = 1e-5)
+    assert solver.eddyViscosity[50] == pytest.approx(config.tkeConstant * math.sqrt(exact) * length, rel = 1e-5)
+    assert np.max(np.abs(solver.discharge)) < 1e-12
+
+def testTheImplicitMomentumStepKeepsSumHuAndSmoothsAJump():
+
+    x = np.linspace(0.0, 1.0, 200)
+    depth = 1.0 + 0.2 * np.sin(6.0 * x)
+    velocity = np.where(x < 0.5, 1.0, -0.5)
+    smoothed = implicitMomentumDiffusion(depth, velocity, np.full_like(x, 0.01), 0.1, x[1] - x[0], 1e-6)
+
+    assert np.sum(depth * smoothed) == pytest.approx(np.sum(depth * velocity), abs = 1e-10)
+    assert np.max(np.abs(np.diff(smoothed))) < 0.2 * np.max(np.abs(np.diff(velocity)))
+
+def boreState(x: np.ndarray, discharge: np.ndarray) -> tuple:
+
+    '''A 0.5 m step on 1 m of still water at x = 10 m, its front 0.2 m long, with the given discharge.'''
+
+    surface = 1.0 + stepFront(x, 10.0, 0.5, 0.2)
+    depth = surface.copy()
+    riseRate = surfaceRiseRate(depth, discharge, x[1] - x[0], 1e-6)
+
+    return surface, depth, discharge, riseRate, depth > 1e-6
+
+def testABoreIsABreakingRegionAndAWaveFallingBackIsNot():
+
+    '''
+
+    The bore carries the discharge its jump conditions give, 2.15 m^2/s behind it (Froude number
+    1.37), so its face rises at 10.7 m/s, past 0.6 sqrt(g h). Its region is 2.5 roller lengths of
+    2.9 times its height, about the middle of its front. The same surface with the discharge
+    reversed is a wave falling back, and is not breaking.
+
+    '''
+
+    x = np.arange(0.0, 20.0, 0.02)
+    config = SgnConfig(cellSize = 0.02)
+    behind = 1.5 * math.sqrt(g * 1.5 * 2.5 / 2.0) * (1.0 - 1.0 / 1.5)
+    surface, depth, discharge, riseRate, wet = boreState(x, behind * np.clip((10.0 - x) / 0.2, 0.0, 1.0))
+    regions = breakingRegions(x, surface, depth, discharge, riseRate, wet, config, 0.0)
+
+    assert len(regions) == 1
+    region = regions[0]
+    assert not region['jump']
+    assert region['height'] == pytest.approx(0.5)
+    assert region['froude'] == pytest.approx(math.sqrt(15.0 / 8.0))
+    halfWidth = 0.5 * 2.5 * 2.9 * 0.5
+    assert x[region['cells']].min() == pytest.approx(9.9 - halfWidth, abs = 0.03)
+    assert x[region['cells']].max() == pytest.approx(9.9 + halfWidth, abs = 0.03)
+
+    surface, depth, discharge, riseRate, wet = boreState(x, -behind * np.clip((10.0 - x) / 0.2, 0.0, 1.0))
+    assert breakingRegions(x, surface, depth, discharge, riseRate, wet, config, 0.0) == []
+
+def testASteepFrontRisingSlowlyIsAHydraulicJump():
+
+    '''The same step with the discharge falling over 4 m: the face rises at 0.54 m/s, under 0.6 sqrt(g h), but its slope flags it.'''
+
+    x = np.arange(0.0, 20.0, 0.02)
+    surface, depth, discharge, riseRate, wet = boreState(x, 2.15 * np.clip((12.0 - x) / 4.0, 0.0, 1.0))
+    regions = breakingRegions(x, surface, depth, discharge, riseRate, wet, SgnConfig(cellSize = 0.02), 0.0)
+
+    assert len(regions) == 1
+    assert regions[0]['jump']
+
+@pytest.mark.parametrize('shallowWater', [False, True])
+def testTheTurbulentClosureMakesEnergyAtABoreAndKeepsDispersionOnUnlessAsked(shallowWater):
+
+    flat = Bathymetry([0.0, 20.0], [0.0, 0.0], stillWaterLevel = 1.0)
+    config = SgnConfig(cellSize = 0.02, breakingModel = 'turbulentKineticEnergy', tkeShallowWater = shallowWater)
+    solver = SgnSolver(flat, config)
+    x = solver.x
+    behind = 1.5 * math.sqrt(g * 1.5 * 2.5 / 2.0) * (1.0 - 1.0 / 1.5)
+    solver.setState(1.0 + stepFront(x, 10.0, 0.5, 0.2), behind * np.clip((10.0 - x) / 0.2, 0.0, 1.0))
+    solver.step()
+
+    assert solver.breaking
+    assert solver.productionZone[np.argmin(np.abs(x - 10.0))]
+    assert float(np.max(solver.turbulentEnergy)) > 0.0
+    assert x[np.argmax(solver.turbulentEnergy)] == pytest.approx(10.0, abs = 0.5)
+    assert np.array_equal(solver.breakingZone, solver.productionZone if shallowWater else np.zeros_like(x, dtype = bool))
+
+@pytest.mark.parametrize('model, limited', [('eddyViscosity', True), ('both', True), ('turbulentKineticEnergy', False)])
+def testOnlyTheExplicitEddyViscosityLimitsTheTimeStep(model, limited):
+
+    flat = Bathymetry([0.0, 10.0], [0.0, 0.0], stillWaterLevel = 1.0)
+    solver = SgnSolver(flat, SgnConfig(cellSize = 0.05, breakingModel = model))
+    free = solver.stableTimeStep()
+    solver.eddyViscosity[:] = 1.0
+
+    assert solver.stableTimeStep() == pytest.approx(min(free, 0.4 * 0.05**2) if limited else free)

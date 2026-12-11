@@ -1,0 +1,19 @@
+{
+ "variant": "linear",
+ "crestDepth_mm": 92,
+ "settings": {
+  "breakingAngle": 89.9,
+  "heightScale": 0.05
+ },
+ "cellsPerDepth": 40,
+ "heightScale": 0.05,
+ "incidentHeight": 0.003439057336146385,
+ "Kr": 0.3950773179648568,
+ "Kt": 0.9113894001844383,
+ "dissipated": 0.013283274061145267,
+ "flumeKr": 0.192,
+ "flumeKt": 0.796,
+ "flumeDissipated": 0.3295199999999999,
+ "events": [],
+ "wallClockSeconds": 66.05788880004548
+}
