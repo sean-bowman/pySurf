@@ -8,7 +8,7 @@ The pure water density (CIPM, Tanaka et al. 2001) against NIST's IAPWS-95 values
 from 0.01 to 40.01 degC, within 1e-5. The IAPWS 2008 viscosity against R12-08's check values,
 within 1e-8, and the pure water viscosity at the CIPM density against NIST's, within 1e-4. The
 surface tension against IAPWS G14-19's check values, within 1e-8, and R1-76's table to its
-rounding. The seawater density against TEOS-10 (the gsw package) from 0 to 40 g/kg and 0 to 40
+rounding. The seawater density against TEOS-10 (the gsw package) from 0 to 42 g/kg and 0 to 40
 degC, within the 0.14 percent Sharqawy et al. state. The seawater viscosity, a cross-check, against
 Isdale et al.'s own correlation within the sum of the two stated accuracies, 2.5 percent. At 20 degC
 fresh water reads the constants the models default to.
@@ -74,8 +74,10 @@ def testThePureWaterSurfaceTensionMatchesTheIapwsTable():
 def testSeawaterDensityMatchesTeos10():
 
     gsw = pytest.importorskip('gsw')
-    for salinity in (0.0, 10.0, 20.0, 30.0, 35.0, 40.0):
-        for temperature in (0.0, 10.0, 20.0, 30.0, 40.0):
+    # Every 5 degC and 5 g/kg to the top of Water's range; the largest difference, 0.057 percent, is at 42 g/kg
+    # and 35 degC
+    for salinity in (0.0, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 35.0, 40.0, 42.0):
+        for temperature in (0.0, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 35.0, 40.0):
             reference = gsw.rho(salinity, gsw.CT_from_t(salinity, temperature, 0.0), 0.0)
             assert Water(temperature, salinity).density == pytest.approx(reference, rel = 0.0014)
 
@@ -83,7 +85,7 @@ def testSeawaterViscosityCrossChecksIsdale():
 
     '''Isdale et al.'s eq. 20 (Sharqawy et al. 2010, Table 5) on the same pure water: a cross-check of two fits.'''
 
-    for salinity in (10.0, 20.0, 30.0, 35.0, 40.0):
+    for salinity in (10.0, 20.0, 30.0, 35.0, 40.0, 42.0):
         for temperature in (10.0, 20.0, 30.0, 40.0):
             pure = Water(temperature).dynamicViscosity
             a = 1.474e-3 + 1.5e-5 * temperature - 3.927e-8 * temperature**2

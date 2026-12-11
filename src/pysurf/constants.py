@@ -54,7 +54,7 @@ round value, not a property evaluation.
 tests/testWater.py checks `Water` against independent references: the pure water density against
 NIST's IAPWS-95 values from 0 to 40 degC, the viscosity formulation against R12-08's check values
 and the pure water viscosity against NIST's, the surface tension against G14-19's check values and
-R1-76's table, and the seawater density against TEOS-10 (the gsw package) from 0 to 40 g/kg. The
+R1-76's table, and the seawater density against TEOS-10 (the gsw package) from 0 to 42 g/kg. The
 seawater viscosity's salinity factor is Sharqawy et al.'s fit to measured data (1.5 percent, by
 their statement); it is cross-checked against Isdale et al.'s own fit, not validated against data
 independent of the fit.

@@ -466,8 +466,8 @@ runup = SurfaceBreakingWave(depth = 0.3, waveHeight = 0.09, bedFriction = 'smoot
 | Viscosity formulation at its check values | IAPWS R12-08 | Within $1.1 \times 10^{-9}$ | Pass ($10^{-8}$) |
 | Pure water viscosity, 0 to 40 °C | NIST, IAPWS 2008 | Within $6.6 \times 10^{-7}$ | Pass ($10^{-4}$) |
 | Surface tension at its check values, 0 to 120 g/kg | IAPWS G14-19 | Within $10^{-11}$ | Pass ($10^{-8}$) |
-| Seawater density, 0 to 40 g/kg, 0 to 40 °C | TEOS-10 (the gsw package) | Within 0.055% | Pass (0.14%, Sharqawy et al.'s stated accuracy) |
-| Seawater viscosity, 10 to 40 g/kg, 10 to 40 °C | Isdale et al.'s fit to their own data, a cross-check | Within 0.36% | Consistent (2.5%) |
+| Seawater density, 0 to 42 g/kg, 0 to 40 °C | TEOS-10 (the gsw package) | Within 0.057% | Pass (0.14%, Sharqawy et al.'s stated accuracy) |
+| Seawater viscosity, 10 to 42 g/kg, 10 to 40 °C | Isdale et al.'s fit to their own data, a cross-check | Within 0.36% | Consistent (2.5%) |
 | A laminar sheet in 5 °C seawater on the smooth bed | $u_0 e^{-3 \nu t / h^2}$ | Within 0.5% | Pass |
 
 The seawater viscosity's salinity factor is Sharqawy et al.'s fit to measured data, within 1.5% of it by their statement; no data independent of that fit was found, so it is cross-checked, not validated. The sources and their readings are in [docs/references_waterProperties_2026-12-11.md](docs/references_waterProperties_2026-12-11.md).
