@@ -59,6 +59,14 @@ et al. describe.
 The dispersive part is also off in water shallower than `dispersiveDepth` and in dry cells, where
 it would act on a sheet a few cells thick at the waterline.
 
+The bed's friction is off by default. `bedFriction = 'manning'` puts tau_b / rho = g n^2 |u| u /
+h^(1/3) on the depth-averaged velocity; `bedFriction = 'smooth'` puts tau_b / rho = (f / 8) |u| u
+with the Darcy factor of a hydrodynamically smooth wide channel, laminar (f = 96 / Re, the sheet's
+closed form) or turbulent (Haaland's smooth-wall law) by the Reynolds number 4 |u| h / nu, so it
+needs only the water's viscosity. Either acts most where the water is thinnest: in the runup
+tongue, which without it climbs as a sheet a fraction of a millimeter thick. The stress is taken
+for steady flow at the local depth and velocity, the usual closure of depth-averaged swash models.
+
 References:
 -----------
 Serre, F. (1953) -- Contribution a l'etude des ecoulements permanents et variables dans les canaux,
@@ -76,6 +84,10 @@ Kennedy, A.B., Chen, Q., Kirby, J.T. & Dalrymple, R.A. (2000) -- Boussinesq mode
     transformation, breaking, and runup. I: 1D, J. Waterway, Port, Coastal, Ocean Eng. 126(1), 39-47.
 Wei, G., Kirby, J.T. & Sinha, A. (1999) -- Generation of waves in Boussinesq models using a source
     function method, Coastal Engineering 36, 271-299.
+Haaland, S.E. (1983) -- Simple and explicit formulas for the friction factor in turbulent pipe flow,
+    J. Fluids Eng. 105(1), 89-90.
+Chow, V.T. (1959) -- Open-Channel Hydraulics, McGraw-Hill: the laminar factor of a wide channel and
+    Manning's n.
 
 ----------------------------------------------------------------------
                             Validation status
@@ -89,8 +101,13 @@ frequencies, and the exact SGN solitary wave keeps its height and speed on a fla
 The measured errors: the standing-wave period within 0.01 percent at 80 cells per wavelength, the
 solitary wave's height and speed within 1e-4 at 40 cells per depth and falling by four when the
 cells halve, the dam break 0.12 percent in L1 at 0.05 m cells and first order, as a solution with
-kinks allows. tests/testValidationSurfaceWave.py runs the solitary wave on a slope against Grilli
-et al. (1997) and the non-breaking runup against Synolakis (1987); its results are recorded in
+kinks allows. The bed friction is checked the same way: the smooth-wall factor is 96 / Re below
+the crossing and within 2 percent of Colebrook's implicit law from Re = 1e4 to 1e7; a uniform sheet
+on a flat bed slows as each law gives within 0.5 percent (the laminar exponential, Manning's closed
+form, and the turbulent law's ODE integrated to 1e-8); a lake at rest stays at rest with either law
+on. tests/testValidationSurfaceWave.py runs the solitary wave on a slope against Grilli et al.
+(1997) and the non-breaking runup against Synolakis (1987); validation/runup/breakingRunup.py runs
+the breaking and non-breaking runup with friction against his table 1. The results are recorded in
 `pysurf.SurfaceBreakingWave`.
 
 Sean Bowman [10/11/2026]
@@ -111,6 +128,7 @@ from scipy.signal import find_peaks
 # Local imports
 from pysurf import constants, waveTheory
 from pysurf.bathymetry import Bathymetry
+from pysurf.errors import InvalidInputError
 from pysurf.waveBreaking import WaveFront, waveFront
 
 #----------------------------------------------------------------------#
@@ -156,6 +174,13 @@ class SgnConfig:
         Width of the absorbing layer at each end [m]; 0 for none
     spongeRate : float
         Largest damping rate in the absorbing layers, at the ends [1/s]
+    bedFriction : str
+        Stress the bed puts on the water: 'none'; 'manning', with `manningCoefficient`; or 'smooth',
+        a hydrodynamically smooth bed, laminar or turbulent by the Reynolds number
+    manningCoefficient : float
+        Manning's n [s/m^(1/3)], for `bedFriction = 'manning'`
+    kinematicViscosity : float
+        Kinematic viscosity of the water [m^2/s], for `bedFriction = 'smooth'`
 
     '''
 
@@ -174,6 +199,11 @@ class SgnConfig:
     spongeLeft: float = 0.0
     spongeRight: float = 0.0
     spongeRate: float = 0.0
+    bedFriction: str = 'none'
+    manningCoefficient: float = 0.0
+    kinematicViscosity: float = constants.freshwaterKinematicViscosity
+
+bedFrictionLaws = ('none', 'manning', 'smooth')
 
 #----------------------------------------------------------------------#
 # -- Hyperbolic Part: Shallow-Water Finite Volumes -- #
@@ -444,6 +474,78 @@ def boreFroudeNumber(depthBehind: float, depthAhead: float) -> float:
     return math.sqrt(((2.0 * depthBehind / depthAhead + 1.0)**2 - 1.0) / 8.0)
 
 #----------------------------------------------------------------------#
+# -- Bed Friction -- #
+#----------------------------------------------------------------------#
+
+def smoothWallFrictionFactor(reynolds: np.ndarray) -> np.ndarray:
+
+    '''
+
+    Darcy friction factor of a hydrodynamically smooth wide channel, f = max(96 / Re, f_t), with
+    Re = 4 |u| h / nu on the hydraulic diameter 4 h.
+
+    96 / Re is the laminar sheet's closed form: the parabolic profile of a sheet sliding down a plane
+    puts tau_b = 3 mu u / h on the bed. f_t is Haaland's (1983) explicit form of the Colebrook
+    smooth-wall law, 1 / sqrt(f) = -1.8 log10(6.9 / Re), within about 2 percent of Colebrook. The
+    two cross near Re = 1800, inside the open-channel transition, so the larger of the two passes
+    from one to the other without a jump. Infinite at Re = 0, where the laminar stress stays finite.
+
+    Parameters:
+    -----------
+    reynolds : np.ndarray
+        Reynolds number on the hydraulic diameter, 4 |u| h / nu [-]
+
+    Returns:
+    --------
+    np.ndarray : The Darcy friction factor f [-]
+
+    '''
+
+    reynolds = np.asarray(reynolds, dtype = float)
+    with np.errstate(divide = 'ignore'):
+        laminar = np.where(reynolds > 0.0, 96.0 / np.where(reynolds > 0.0, reynolds, 1.0), np.inf)
+    # Haaland's form holds well above Re = 6.9, where its logarithm changes sign; below Re = 100 the
+    # laminar factor is larger by an order of magnitude, so the turbulent one is left out there
+    safe = np.maximum(reynolds, 100.0)
+    turbulent = np.where(reynolds > 100.0, (-1.8 * np.log10(6.9 / safe))**-2, 0.0)
+
+    return np.maximum(laminar, turbulent)
+
+def bedFrictionRate(depth: np.ndarray, discharge: np.ndarray, config: SgnConfig) -> np.ndarray:
+
+    '''
+
+    The rate k [1/s] at which the bed's stress slows the water, d(hu)/dt = -k h u, zero in dry
+    cells and with friction off.
+
+    With the stress tau_b / rho = C |u| u on the depth-averaged velocity,
+
+        manning     C = g n^2 / h^(1/3)
+        smooth      C = f / 8, f from `smoothWallFrictionFactor`; in the laminar range k = 3 nu / h^2
+
+    and k = C |u| / h.
+
+    '''
+
+    depth, discharge = np.asarray(depth, dtype = float), np.asarray(discharge, dtype = float)
+    wet = depth > config.dryDepth
+    h = np.where(wet, depth, 1.0)
+    speed = np.abs(discharge) / h
+    if config.bedFriction == 'manning':
+        rate = config.gravity * config.manningCoefficient**2 * speed / h**(4.0 / 3.0)
+    elif config.bedFriction == 'smooth':
+        nu = config.kinematicViscosity
+        # The laminar part written as 3 nu / h^2, so it stays finite where the water stops
+        laminar = 3.0 * nu / h**2
+        reynolds = 4.0 * speed * h / nu
+        turbulent = smoothWallFrictionFactor(np.maximum(reynolds, 1e-300)) / 8.0 * speed / h
+        rate = np.where(reynolds > 100.0, np.maximum(laminar, turbulent), laminar)
+    else:
+        rate = np.zeros_like(depth)
+
+    return np.where(wet, rate, 0.0)
+
+#----------------------------------------------------------------------#
 # -- Wave Generation -- #
 #----------------------------------------------------------------------#
 
@@ -556,6 +658,16 @@ class SgnSolver:
     '''
 
     def __init__(self, bathymetry: Bathymetry, config: SgnConfig, source: WaveSource | None = None) -> None:
+
+        if config.bedFriction not in bedFrictionLaws:
+            raise InvalidInputError(f'Bed friction must be one of {", ".join(bedFrictionLaws)}.',
+                                    parameterName = 'bedFriction', value = config.bedFriction)
+        if config.bedFriction == 'manning' and config.manningCoefficient <= 0.0:
+            raise InvalidInputError('Manning friction needs a positive coefficient.',
+                                    parameterName = 'manningCoefficient', value = config.manningCoefficient)
+        if config.bedFriction == 'smooth' and config.kinematicViscosity <= 0.0:
+            raise InvalidInputError('Smooth-bed friction needs a positive viscosity.',
+                                    parameterName = 'kinematicViscosity', value = config.kinematicViscosity)
 
         self.bathymetry = bathymetry
         self.config = config
@@ -801,10 +913,14 @@ class SgnSolver:
 
         '''
 
-        Advance one step with third-order SSP Runge-Kutta, then update the breaking state.
+        Advance one step with third-order SSP Runge-Kutta, apply the bed's friction, then update the
+        breaking state.
 
         The cells the dispersive part applies to are fixed for the step, so all three stages solve
-        the same equations.
+        the same equations. The friction is split from the rest and taken implicitly in the
+        discharge, q / (1 + dt k) with k from `bedFrictionRate`: it cannot reverse the flow, and it
+        stays bounded in the thin sheet at the waterline, where k grows as 1 / h^2 and an explicit
+        step would need dt below h^2 / (3 nu).
 
         Parameters:
         -----------
@@ -828,6 +944,8 @@ class SgnSolver:
         h2, q2 = self._clean(0.75 * h0 + 0.25 * (h1 + dt * rateH), 0.75 * q0 + 0.25 * (q1 + dt * rateQ))
         rateH, rateQ = self._rates(h2, q2, active, t0 + 0.5 * dt)
         h3, q3 = self._clean(h0 / 3.0 + 2.0 / 3.0 * (h2 + dt * rateH), q0 / 3.0 + 2.0 / 3.0 * (q2 + dt * rateQ))
+        if self.config.bedFriction != 'none':
+            q3 = q3 / (1.0 + dt * bedFrictionRate(h3, q3, self.config))
 
         self.depth, self.discharge = h3, q3
         self.time += dt

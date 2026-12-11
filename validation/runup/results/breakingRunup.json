@@ -1,0 +1,81 @@
+{
+ "run": "validation/runup/breakingRunup.py read",
+ "cellsPerDepth": 50,
+ "criteria": {
+  "mean": {
+   "model": 0.06644624283648032,
+   "bound": 0.1,
+   "passes": true
+  },
+  "each": {
+   "model": 0.17418990220615638,
+   "bound": 0.2,
+   "passes": true,
+   "outside": []
+  },
+  "resolution": {
+   "model": 0.0008694635690282837,
+   "bound": 0.03,
+   "passes": true
+  }
+ },
+ "passes": true,
+ "reported": {
+  "smooth": {
+   "meanError": 0.06644624283648026,
+   "worstError": 0.17418990220615638,
+   "reachedBeachTop": 0,
+   "meanErrorAt1mm": 0.05315664840465062,
+   "fit": [
+    1.2530574295759382,
+    0.6301434414056202
+   ],
+   "broke": 43,
+   "runs": 43,
+   "nonBreakingMeanError": -0.020328895039627034,
+   "endBound": 36
+  },
+  "none": {
+   "meanError": 0.9335909060111363,
+   "worstError": 1.4640657084188917,
+   "reachedBeachTop": 24,
+   "meanErrorAt1mm": 0.6742475756140862,
+   "fit": [
+    1.9017349990984305,
+    0.5140348198743557
+   ],
+   "broke": 43,
+   "runs": 43,
+   "nonBreakingMeanError": 0.1915193784751595,
+   "endBound": 0
+  },
+  "manning": {
+   "meanError": 0.008846010763366108,
+   "worstError": 0.09416742551535229,
+   "reachedBeachTop": 0,
+   "meanErrorAt1mm": -0.015423771661663865,
+   "fit": [
+    1.1328791206180138,
+    0.5973334277046788
+   ],
+   "broke": 43,
+   "runs": 43,
+   "nonBreakingMeanError": -0.00304526148771472,
+   "endBound": 0
+  },
+  "tableFit": [
+   1.077623433129289,
+   0.5676347629309535
+  ],
+  "synolakisLaws": {
+   "furthestPoint": [
+    1.109,
+    0.582
+   ],
+   "averagePosition": [
+    0.918,
+    0.606
+   ]
+  }
+ }
+}
