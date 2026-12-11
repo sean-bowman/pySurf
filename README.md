@@ -22,6 +22,7 @@ The package lives under `src/pysurf/`. A facade class runs each model, and singl
   - [Particle model (SPH on a GPU)](#particle-model-sph-on-a-gpu)
   - [Breaking over a 3D bed (GPU SPH)](#breaking-over-a-3d-bed-gpu-sph)
   - [Beds from meshes, fields on a grid](#beds-from-meshes-fields-on-a-grid)
+  - [Water properties](#water-properties)
   - [Wave quality](#wave-quality)
   - [Free surface (Serre-Green-Naghdi)](#free-surface-serre-green-naghdi)
   - [Reef break (swell, Serre-Green-Naghdi)](#reef-break-swell-serre-green-naghdi)
@@ -442,6 +443,33 @@ A bed can come from a triangle mesh of its surface, as CAD and survey tools expo
 
 The checks cover the reading and the gridding, not a model: a field keeps its run's validation label. A ridge meshed at 0.5, 0.25 and 0.125 m departs from its formula by 7.9, 1.5 and 1.2 mm at most, largest at the kink along its toe: that is the mesh, which the reader reproduces.
 
+### Water properties
+
+```python
+from pysurf.constants import Water
+from pysurf.BreakingWave import BreakingWave
+from pysurf.SurfaceBreakingWave import SurfaceBreakingWave
+
+sea = Water(temperature = 18.0, salinity = 35.0)        # degC, g/kg
+sea.density, sea.kinematicViscosity, sea.surfaceTension
+wave = BreakingWave(water = sea)                         # the particles' reference density
+runup = SurfaceBreakingWave(depth = 0.3, waveHeight = 0.09, bedFriction = 'smooth', water = Water(5.0))
+```
+
+`constants.Water` gives water's properties from 0 to 40 °C and 0 to 42 g/kg near atmospheric pressure. The density is the CIPM formula for pure water (Tanaka et al. 2001), the metrology standard over that range, plus Sharqawy et al.'s (2010) salinity increment. The viscosity is IAPWS 2008 for pure water times Sharqawy et al.'s salinity factor, and the surface tension IAPWS's for pure water (R1-76) times its seawater guideline's factor (G14-19). The models take one as `water`. The particle models (`BreakingWave`, `BreakingWave3D`, and through `OverturningWave` the `SplashUp` and `PeelingWave` that continue it) take its density, which scales their pressures and energies and leaves their Froude-similar motion alone, and its viscosity for the turbulence closure when that is on. `SurfaceBreakingWave` takes its viscosity for the smooth bed's friction, which breaks Froude similarity: a 2 mm sheet of 5 °C seawater slows half again as fast as one of 20 °C fresh water. Without a water every model keeps the constants it had, pure water at 20 °C. No model uses the surface tension.
+
+| Check | Reference | Result | Verdict |
+| --- | --- | --- | --- |
+| Pure water density, 0 to 40 °C | NIST, IAPWS-95 | Within $1.1 \times 10^{-6}$ | Pass ($10^{-5}$) |
+| Viscosity formulation at its check values | IAPWS R12-08 | Within $1.1 \times 10^{-9}$ | Pass ($10^{-8}$) |
+| Pure water viscosity, 0 to 40 °C | NIST, IAPWS 2008 | Within $6.6 \times 10^{-7}$ | Pass ($10^{-4}$) |
+| Surface tension at its check values, 0 to 120 g/kg | IAPWS G14-19 | Within $10^{-11}$ | Pass ($10^{-8}$) |
+| Seawater density, 0 to 40 g/kg, 0 to 40 °C | TEOS-10 (the gsw package) | Within 0.055% | Pass (0.14%, Sharqawy et al.'s stated accuracy) |
+| Seawater viscosity, 10 to 40 g/kg, 10 to 40 °C | Isdale et al.'s fit to their own data, a cross-check | Within 0.36% | Consistent (2.5%) |
+| A laminar sheet in 5 °C seawater on the smooth bed | $u_0 e^{-3 \nu t / h^2}$ | Within 0.5% | Pass |
+
+The seawater viscosity's salinity factor is Sharqawy et al.'s fit to measured data, within 1.5% of it by their statement; no data independent of that fit was found, so it is cross-checked, not validated. The sources and their readings are in [docs/references_waterProperties_2026-12-11.md](docs/references_waterProperties_2026-12-11.md).
+
 ### Wave quality
 
 ![Wave quality read from the 3D runs: the measures on a peel built in closed form, the turned Surf Ranch reef in plan as one section breaks, each section's peel angle and speeds, the oblique reef's break points against the closed form, the 2D overturn with its fitted curve, and the readings over their references](examples/breakingWave3D/waveQuality.png)
@@ -650,7 +678,7 @@ python -m pysurf.WaterSim   # Run default sloshing tank
 | `waveMakers` | Piston wave maker; paddle signals for a piston or a flap (any long-crested sea, a regular wave with Madsen's second harmonic, Goring's solitary wave, a pool's firing program); `Paddle`, which drives a bed's offshore wall as a piston or flap in the solver, from the host or on the GPU, and can take in the waves that come back to it; `DampingZone`, which takes waves out at the other end; first-order and exact solitary wave initial conditions, in 2D and across a 3D bed |
 | `waveBreaking` | For particles: free-surface profile, front face lean, breaking tracker, waterline and runup, kinematic breaking detector. For surface profiles: crest, wave front and its steepest slope, breaking tracker |
 | `waveQuality` | What a surfer judges a wave by: peel angle, peel rate, downline velocity, ride and shoulder from sections' breaking points and the crest; vortex ratio, $W/L$, $A_O/H_I^2$ and $\theta_O$ at jet impact; skewness and asymmetry of a surface record |
-| `constants` | Gravity and water properties |
+| `constants` | Gravity, and water's density, viscosity and surface tension at any temperature and salinity (`Water`) |
 
 ### Shared
 
@@ -719,7 +747,7 @@ repo_root/
         ├── palette.py               Surfy Pastels figure colors
         ├── exports.py               STL and text output
         ├── units.py                 Unit registry and conversion
-        ├── constants.py             Gravity and water properties
+        ├── constants.py             Gravity and water properties (`Water`)
         ├── errors.py                Exception family
         ├── validation.py            Input rule vocabulary
         ├── waveTheory.py            Linear and solitary wave mechanics, breaking criteria
@@ -773,6 +801,7 @@ The suite runs headless and needs no install: `pyproject.toml` puts `src/` on th
 - the height field: smoothing against the Gaussian's transform, crops, turns against a closed form, text grids read back;
 - beds from meshes: a plane, a mesh's own triangles and the text grid read alike, a y-up OBJ in mm, profiles through an extruded reef and a vertical face;
 - the field grids: still water against hydrostatic pressure, the exact solitary wave's flow, and the files read back, the `.vti` by the VTK library;
+- water: the pure water density, viscosity and surface tension against NIST and IAPWS's check values, the seawater density against TEOS-10, and each model taking its water's density or viscosity;
 - `BreakingWave3D`: its build, and a short GPU run against the exact solitary wave, with and without the crest zone;
 - the energy budget: closure on both backends, the device's budget against the array solver's, and the device step bit for bit with the budget on and off;
 - sorting: the key against the hash grid's cell order, sorted runs against unsorted ones on both backends, and a checkpointed run that sorts;

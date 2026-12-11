@@ -380,7 +380,7 @@ class SplashUp:
         under = np.minimum(bed.elevation(x), level)
         column = 0.5 * (level**2 - under**2)
 
-        return (constants.freshwaterDensity * self.wave.solver.config.gravity
+        return (self.density * self.wave.solver.config.gravity
                 * float(np.sum(0.5 * (column[1:] + column[:-1]) * np.diff(x))))
 
     # -- Geometry -- #
@@ -395,6 +395,11 @@ class SplashUp:
         return self.depth / self.particlesPerDepth
 
     # -- Public Methods -- #
+    @property
+    def density(self) -> float:
+        '''The water's density [kg/m^3]: the overturning wave's (`OverturningWave.water`), pure water's at 20 degC by default.'''
+        return constants.waterDensity(getattr(self.wave, 'water', None))
+
     def build(self) -> None:
 
         '''
@@ -405,7 +410,7 @@ class SplashUp:
         '''
 
         wave, d, s = self.wave, self.depth, self.spacing
-        rho = constants.freshwaterDensity
+        rho = self.density
         surface, potential, self.handoffTime = self._handoffState()
         self.handoffSurface = surface.copy()
         solver = wave.solver
@@ -656,7 +661,7 @@ class SplashUp:
         for frame in wave.frames:
             if start - 1e-9 <= frame.time < self.handoffTime - 1e-9 and frame.potential is not None:
                 field = FlowField(frame.surface, frame.potential, solver.bed, solver.config.surfaceSpacing,
-                                  wave.bathymetry.stillWaterLevel, solver.config.gravity, constants.freshwaterDensity)
+                                  wave.bathymetry.stillWaterLevel, solver.config.gravity, self.density)
                 rows.append((frame.time, *field.energy()))
         kinetic0, potential0 = self.field.energy()
         first = self.frames[0]
@@ -691,7 +696,7 @@ class SplashUp:
         point = wave.breakingPoint
         times, kinetic, potential = self.energyHistory()
         energy = kinetic + potential
-        d, g, rho = wave.depth, wave.solver.config.gravity, constants.freshwaterDensity
+        d, g, rho = wave.depth, wave.solver.config.gravity, self.density
         breakingEnergy = float(np.interp(point.time, times, energy))
 
         # The first crossing after breaking of kinetic down through potential energy

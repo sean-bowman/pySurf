@@ -465,6 +465,11 @@ class BreakingWave:
     sortInterval : int
         Reorder the fluid's state in the GPU hash grid's cell order (`WcsphSolver.sortParticles`)
         after every `sortInterval`-th breaking check; 0 for never
+    water : Water | None
+        The water's temperature and salinity (`constants.Water`): its density is the solver's
+        reference density, which the pressures and energies scale with (the kinematics are
+        Froude-similar and do not change), and its viscosity the turbulence closure's when that is
+        on and `solverOptions` sets none. None for pure water at 20 degC (`constants.freshwaterDensity`)
 
     '''
 
@@ -477,7 +482,7 @@ class BreakingWave:
                  startX: float | None = None, startingWave: str = 'exact', refinement: dict | None = None,
                  bedFitted: bool | None = None, startJitter: float | None = None, startSeed: int = 1,
                  faceArc: float | None = None, startPacking: bool | None = None, energyBudget: bool = False,
-                 sortInterval: int = 0) -> None:
+                 sortInterval: int = 0, water: constants.Water | None = None) -> None:
 
         self.depth = depth                          # [m]
         self.waveHeight = waveHeight                # [m]
@@ -504,6 +509,7 @@ class BreakingWave:
                              else jitteredFaceArc if self.startJitter > 0.0 else latticeFaceArc)
         self.energyBudget = bool(energyBudget)
         self.sortInterval = int(sortInterval)
+        self.water = water
         if self.sortInterval < 0:
             raise InvalidInputError('The sort interval is a count of breaking checks, 0 or more.',
                                     parameterName = 'sortInterval', value = self.sortInterval)
@@ -655,6 +661,11 @@ class BreakingWave:
         return float(trapezoid(1.0 / celerity, x))
 
     # -- Public Methods -- #
+    @property
+    def density(self) -> float:
+        '''The water's density [kg/m^3]: `water`'s, or pure water's at 20 degC (`constants.freshwaterDensity`).'''
+        return constants.waterDensity(self.water)
+
     def build(self) -> None:
 
         '''
@@ -663,7 +674,7 @@ class BreakingWave:
 
         '''
 
-        d, s, rho = self.depth, self.spacing, constants.freshwaterDensity
+        d, s, rho = self.depth, self.spacing, self.density
         layers = self.boundaryLayers
         exact = self.scheme == 'deltaSph'
         wallTop = d + 3.0 * self.waveHeight
@@ -724,6 +735,10 @@ class BreakingWave:
                               densityFloor = 0.9, viscosityLimiter = True)
                          if exact else {})
         schemeOptions.update(self.solverOptions)
+        # The water's viscosity for the turbulence closure, unless the options set one
+        if (self.water is not None and schemeOptions.get('turbulenceClosure', 'none') != 'none'
+                and schemeOptions.get('kinematicViscosity') is None):
+            schemeOptions['kinematicViscosity'] = self.water.kinematicViscosity
         soundSpeed = self.soundSpeedFactor * waveTheory.solitaryWaveSpeed(self.waveHeight, d)
         config = SimulationConfig(
             domainMin       = np.array([-(layers + 1.0) * s, -(layers + 1.0) * s]),
@@ -825,7 +840,7 @@ class BreakingWave:
         start.build()
         solver = start.solver
         field = FlowField(solver.surface, solver.potential, solver.bed, solver.config.surfaceSpacing,
-                          start.bathymetry.stillWaterLevel, constants.gravity, constants.freshwaterDensity)
+                          start.bathymetry.stillWaterLevel, constants.gravity, self.density)
 
         return field, float(start.bathymetry.endX)
 
@@ -1075,7 +1090,7 @@ class BreakingWave:
         else:
             eta, _ = waveTheory.exactSolitarySurface(x, H, d, self.crestX)
 
-        return float(constants.freshwaterDensity * constants.gravity * trapezoid(0.5 * eta**2, x))
+        return float(self.density * constants.gravity * trapezoid(0.5 * eta**2, x))
 
     def energyHistory(self, reference: BreakingWave | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
@@ -1173,7 +1188,7 @@ class BreakingWave:
             raise ValueError('The dissipation needs a breaking point read from the smoothed surface.')
         times, kinetic, potential = self.energyHistory(reference)
         energy = kinetic + potential
-        d, g, rho = self.depth, constants.gravity, constants.freshwaterDensity
+        d, g, rho = self.depth, constants.gravity, self.density
         breakingEnergy = float(np.interp(point.time, times, energy))
 
         # The first crossing after breaking of kinetic down through potential energy

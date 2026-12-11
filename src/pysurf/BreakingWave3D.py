@@ -350,6 +350,11 @@ class BreakingWave3D:
         Reorder the fluid's state in the GPU hash grid's cell order (`WcsphSolver.sortParticles`)
         after every `sortInterval`-th breaking check, counted on the trackers' record so a run
         taken up from a checkpoint sorts at the same checks; 0 for never
+    water : Water | None
+        The water's temperature and salinity (`constants.Water`): its density is the solver's
+        reference density, which the pressures and energies scale with (the kinematics are
+        Froude-similar and do not change), and its viscosity the turbulence closure's when that is
+        on and `solverOptions` sets none. None for pure water at 20 degC (`constants.freshwaterDensity`)
 
     '''
 
@@ -362,7 +367,7 @@ class BreakingWave3D:
                  bedFitted: bool = True, startJitter: float | None = None, startSeed: int = 1,
                  faceArc: float | None = None, startPacking: bool | None = None,
                  refinement: dict | None = None, direction: float = 0.0, region: tuple | None = None,
-                 pivot: tuple | None = None, sortInterval: int = 0) -> None:
+                 pivot: tuple | None = None, sortInterval: int = 0, water: constants.Water | None = None) -> None:
 
         self.direction = float(direction)                   # [deg]
         if self.direction != 0.0:
@@ -392,6 +397,7 @@ class BreakingWave3D:
         self.soundSpeedFactor = float(soundSpeedFactor)
         self.backend = backend
         self.solverOptions = dict(solverOptions or {})
+        self.water = water
         self.bedFitted = bool(bedFitted)
         self.startJitter = float(startJitter if startJitter is not None else defaultJitter['deltaSph'])
         self.startSeed = int(startSeed)
@@ -594,9 +600,16 @@ class BreakingWave3D:
                 'soundSpeedFactor': self.soundSpeedFactor, 'solverOptions': self.solverOptions,
                 'bedFitted': self.bedFitted, 'startJitter': self.startJitter, 'startSeed': self.startSeed,
                 'startPacking': self.startPacking, 'faceArc': self.faceArc, 'refinement': self.refinement,
-                'direction': self.direction}
+                'direction': self.direction,
+                # Only a run given its water records it, so checkpoints written before the option still match
+                **({} if self.water is None else {'water': (self.water.temperature, self.water.salinity)})}
 
     # -- Public Methods -- #
+    @property
+    def density(self) -> float:
+        '''The water's density [kg/m^3]: `water`'s, or pure water's at 20 degC (`constants.freshwaterDensity`).'''
+        return constants.waterDensity(self.water)
+
     @property
     def spacing(self) -> float:
         '''Particle spacing [m].'''
@@ -632,7 +645,7 @@ class BreakingWave3D:
         '''Lay out the tank, the boundary, the starting wave, the solver and the trackers.'''
 
         field, d, s, H = self.field, self.depth, self.spacing, self.waveHeight
-        rho, level, layers = constants.freshwaterDensity, field.stillWaterLevel, self.boundaryLayers
+        rho, level, layers = self.density, field.stillWaterLevel, self.boundaryLayers
 
         self.boundary = HeightFieldBoundary(field, s, nLayers = layers, wallTop = self.wallTop)
         floor = self.boundary.latticeFloor
@@ -659,6 +672,10 @@ class BreakingWave3D:
                              xsphEpsilon = 0.0, wallPressure = 'extrapolated', continuityCorrection = True,
                              densityFloor = 0.9, viscosityLimiter = True)
         schemeOptions.update(self.solverOptions)
+        # The water's viscosity for the turbulence closure, unless the options set one
+        if (self.water is not None and schemeOptions.get('turbulenceClosure', 'none') != 'none'
+                and schemeOptions.get('kinematicViscosity') is None):
+            schemeOptions['kinematicViscosity'] = self.water.kinematicViscosity
         soundSpeed = self.soundSpeedFactor * waveTheory.solitaryWaveSpeed(H, d)
         margin = (layers + 2.0) * s
         travel = (field.endX - self.crestX) / waveTheory.solitaryWaveSpeed(H, d)

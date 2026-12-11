@@ -282,6 +282,11 @@ class OverturningWave:
     trackSmoothing : bool
         Record each smoothing pass's energy and volume before and after it (`smoothingBudget`), at
         the cost of two boundary solutions a pass; the run itself is unchanged
+    water : Water | None
+        The water's temperature and salinity (`constants.Water`), carried to the particle runs
+        that continue this one (`SplashUp`, `PeelingWave`) as their density. Potential flow is
+        Froude-similar and its outputs are positions, speeds and shares, which the density does not
+        touch. None for pure water at 20 degC
 
     '''
 
@@ -291,7 +296,8 @@ class OverturningWave:
                  surfaceSpacingRatio: float = 0.08, frameInterval: float = 0.05, endTime: float | None = None,
                  startX: float | None = None, crestWindowRatio: float = 1.0, initialState: tuple | None = None,
                  crestRange: tuple[float, float] | None = None, recordTimes=None,
-                 startingWave: str = 'serre', steepSmoothingInterval: int = 3, trackSmoothing: bool = False) -> None:
+                 startingWave: str = 'serre', steepSmoothingInterval: int = 3, trackSmoothing: bool = False,
+                 water: constants.Water | None = None) -> None:
 
         self.depth = depth                              # [m]
         self.waveHeight = waveHeight                    # [m]
@@ -310,6 +316,7 @@ class OverturningWave:
         self.startingWave = startingWave
         self.steepSmoothingInterval = steepSmoothingInterval
         self.trackSmoothing = trackSmoothing
+        self.water = water
 
         self.bathymetry: Bathymetry | None = None
         self.solver: BemSolver | None = None
