@@ -1,0 +1,88 @@
+{
+  "impactX": {
+    "values": [
+      41.08990844671251,
+      41.336502658663015,
+      41.541221164432024
+    ],
+    "monotone": true,
+    "observedOrder": 0.26849741489431367,
+    "extrapolated": 42.54203214592701,
+    "uncertainty": 1.2510137268687322,
+    "mediumToFine": 0.20471850576900863,
+    "halfBand": 0.25,
+    "unit": "absolute",
+    "passes": true
+  },
+  "impactHeightOverDepth": {
+    "values": [
+      0.6531231158907629,
+      0.6590033035415579,
+      0.6551168614692622
+    ],
+    "monotone": false,
+    "observedOrder": NaN,
+    "extrapolated": NaN,
+    "uncertainty": 0.0016193508634565479,
+    "mediumToFine": -0.6072565737962055,
+    "halfBand": 2.5,
+    "unit": "percent",
+    "passes": true
+  },
+  "overturnAreaOverImpactHeightSquared": {
+    "values": [
+      0.15635722155574064,
+      0.2178160699340248,
+      0.27529275796689706
+    ],
+    "monotone": true,
+    "observedOrder": 0.09664380175112147,
+    "extrapolated": 1.104885084914346,
+    "uncertainty": 1.036990408684311,
+    "mediumToFine": 16.328604554793255,
+    "halfBand": 7.5,
+    "unit": "percent",
+    "passes": false
+  },
+  "jetAreaOverImpactHeightSquared": {
+    "values": [
+      0.1450834662214941,
+      0.1475318427697402,
+      0.1618639615471277
+    ],
+    "monotone": false,
+    "observedOrder": NaN,
+    "extrapolated": NaN,
+    "uncertainty": 0.0059717161572447885,
+    "mediumToFine": 6.514599444267042,
+    "halfBand": 10.0,
+    "unit": "percent",
+    "passes": true
+  },
+  "overturnAngle": {
+    "values": [
+      39.86412829794952,
+      40.45678374685242,
+      37.89186713969842
+    ],
+    "monotone": false,
+    "observedOrder": NaN,
+    "extrapolated": NaN,
+    "uncertainty": 1.0687152529808348,
+    "mediumToFine": -2.5649166071540037,
+    "halfBand": 2.5,
+    "unit": "absolute",
+    "passes": false
+  },
+  "impactTime": {
+    "values": [
+      19.309999999561054,
+      19.529999999719063,
+      19.704093515155947
+    ],
+    "monotone": true,
+    "observedOrder": 0.3376410577033522,
+    "extrapolated": 20.364317278776525,
+    "uncertainty": 0.8252797045257246
+  }
+}

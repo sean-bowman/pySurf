@@ -17,12 +17,25 @@ Each job is a log path and how to count its progress:
                                latest step line at least 30 min of wall time before it, so a run
                                that slows (a crest zone splitting its particles) shows its present
                                rate, not its mean
-    <log>:progress             a run that prints 'PROGRESS k/N' lines; the last one sets the progress.
-                               The rate is the one the window has seen over its last hour once it has
-                               watched 10 min; before that, the mean since the log's creation, or none
-                               when the log restarted its count (a later 'PROGRESS 0/N')
+    <log>:progress             a run that prints 'PROGRESS k/N' lines; the last one sets the progress,
+                               and a line after it reading 'T <t> of <end>' (or 't <t> T of <end>')
+                               adds the share of the unit under way. The rate is the one the window
+                               has seen over its last hour once it has watched 10 min; before that,
+                               the mean since the log's creation, or none when the log restarted its
+                               count (a later 'PROGRESS 0/N'). Units of unequal length make the rate
+                               a guide only
+    <log>:foam=<end>           an OpenFOAM solver's log ('Time = <t>' and 'ClockTime = <s> s' each
+                               step); progress is the solver time toward <end>, in the log's own
+                               seconds. Only the log's tail is read, since a long run's log holds
+                               millions of lines. The rate is the one the window has seen over its
+                               last hour of the solver's clock once it has watched 10 min; before
+                               that, the mean since the window began. A resumed run restarts its
+                               clock, and the window starts its rate again
 
-A log that holds 'RUN-END' is reported as finished. Elapsed time runs from the log's creation.
+A log that holds 'RUN-END' is reported as finished, and an OpenFOAM log once 'End' closes it.
+Elapsed time runs from the log's creation, for an OpenFOAM log from the solver's start (its latest
+ClockTime). A job written 'Name@<log>:...' is shown as Name; otherwise
+by its log's name, or for an OpenFOAM log by its case folder.
 
     python tools/runStatus.py temp/item14/runupFriction.log:count=154 D:/logs/poolPeel32.log:time=33
                               [--every 10] [--once]
@@ -43,9 +56,14 @@ from pathlib import Path
 
 unitPattern = re.compile(r"^\s+d\s+[\d.]+ cm\s+H/d|^\s+(none|smooth|manning)\s*:\s+R/d|^PROGRESS\s+\d+/\d+")
 progressPattern = re.compile(r'^PROGRESS\s+(\d+)/(\d+)')
+# The unit under way: 'T 70.0 of 74.4' or 't 10.0 T of 12'
+unitShare = re.compile(r'\b[tT]\s+([\d.]+)\s+(?:T\s+)?of\s+([\d.]+)')
 stepPattern = re.compile(r"t'\s+([\d.]+)\s+wall\s+([\d.]+)\s+s")
 # A checkpoint's t' or a step line's; a header's 't' 19.5' is neither
 timePattern = re.compile(r"checkpoint at t'\s+([\d.]+)|t'\s+([\d.]+)\s+wall")
+foamTimePattern = re.compile(r'^Time = ([-+\d.eE]+)\s*$', re.MULTILINE)
+foamClockPattern = re.compile(r'ClockTime = ([\d.]+) s')
+tailBytes = 262144              # [bytes] read from the end of an OpenFOAM log
 rateWindow = 3600.0             # [s], how far back the observed progress rate looks
 rateMinimum = 600.0             # [s], watched span before the observed rate is used
 stepSpan = 1800.0               # [s], least wall time the time-stepped rate spans
@@ -58,20 +76,32 @@ class Job:
     path: Path
     kind: str
     target: float = 0.0
+    label: str | None = None
     name: str = field(init = False)
     # (clock time, share) each time the window saw the share change
     samples: list = field(init = False, default_factory = list)
 
     def __post_init__(self) -> None:
-        self.name = self.path.stem
+        # An OpenFOAM log is log.<solver> inside its case: the case names the job
+        if self.label:
+            self.name = self.label
+        else:
+            self.name = self.path.parent.name if self.kind == 'foam' else self.path.stem
 
 def parseJob(text: str) -> Job:
 
-    '''A job from '<log>:count=N', '<log>:time=END' or '<log>:progress'; the drive letter's colon is kept.'''
+    '''
 
-    path, _, spec = text.rpartition(':') if re.search(r':(count|time)=|:progress$', text) else (text, '', 'progress')
+    A job from '<log>:count=N', '<log>:time=END', '<log>:foam=END' or '<log>:progress', each with an
+    optional 'Name@' in front; the drive letter's colon is kept.
+
+    '''
+
+    named = re.match(r'^([^@\\/:]+)@(.+)$', text)
+    label, text = (named.group(1), named.group(2)) if named else (None, text)
+    path, _, spec = text.rpartition(':') if re.search(r':(count|time|foam)=|:progress$', text) else (text, '', 'progress')
     kind, _, value = spec.partition('=')
-    return Job(Path(path), kind, float(value) if value else 0.0)
+    return Job(Path(path), kind, float(value) if value else 0.0, label)
 
 def clock(seconds: float) -> str:
     if seconds != seconds or seconds == float('inf'):
@@ -85,6 +115,14 @@ def readLines(path: Path) -> list[str]:
     except OSError:
         return []
 
+def readTail(path: Path, size: int = tailBytes) -> str:
+    try:
+        with open(path, 'rb') as handle:
+            handle.seek(max(0, path.stat().st_size - size))
+            return handle.read().decode('utf-8', errors = 'replace')
+    except OSError:
+        return ''
+
 def status(job: Job) -> dict:
 
     '''Progress, elapsed time, rate and time left for one job.'''
@@ -92,9 +130,12 @@ def status(job: Job) -> dict:
     if not job.path.exists():
         return {'name': job.name, 'state': 'waiting for the log', 'share': 0.0, 'elapsed': 0.0, 'left': float('nan'),
                 'detail': '', 'last': ''}
-    lines = readLines(job.path)
+    tail = readTail(job.path) if job.kind == 'foam' else ''
+    lines = tail.splitlines() if job.kind == 'foam' else readLines(job.path)
     started = job.path.stat().st_ctime
     finished = next((line for line in lines if line.startswith('RUN-END')), None)
+    if job.kind == 'foam' and any(line.strip() == 'End' for line in lines[-12:]):
+        finished = 'RUN-END ok'
     elapsed = (job.path.stat().st_mtime if finished else time.time()) - started
     last = next((line.strip() for line in reversed(lines) if line.strip() and not line.startswith('RUN-END')), '')
     share, left, detail = 0.0, float('nan'), ''
@@ -110,8 +151,13 @@ def status(job: Job) -> dict:
         matches = [match for match in matches if match]
         if matches:
             done, total = int(matches[-1].group(1)), int(matches[-1].group(2))
-            share = done / total
-            detail = f'{done} of {total} done'
+            # The unit under way, from its latest 'T <t> of <end>' after the last PROGRESS line
+            lastProgress = max(k for k, line in enumerate(lines) if progressPattern.search(line))
+            under = [unitShare.search(line) for line in lines[lastProgress + 1:]]
+            under = [match for match in under if match]
+            partial = min(float(under[-1].group(1)) / float(under[-1].group(2)), 0.999) if under and done < total else 0.0
+            share = (done + partial) / total
+            detail = f'{done} of {total} done' + (f', the next {100.0 * partial:.0f} percent through' if partial else '')
             clockNow = time.time()
             if not job.samples or job.samples[-1][1] != share:
                 job.samples.append((clockNow, share))
@@ -126,8 +172,8 @@ def status(job: Job) -> dict:
             if clockNow - first[0] >= rateMinimum and share > first[1]:
                 left = (1.0 - share) * (clockNow - first[0]) / (share - first[1])
                 detail += f', rate over the last {(clockNow - first[0]) / 60.0:.0f} min'
-            elif not restarted and done:
-                left = elapsed / done * (total - done)
+            elif not restarted and share > 0.0:
+                left = elapsed * (1.0 - share) / share
                 detail += ', mean rate since the log began'
             else:
                 detail += ', measuring the rate'
@@ -148,6 +194,31 @@ def status(job: Job) -> dict:
                 detail = f"t' {now:.2f} of {job.target:.1f}, {wallPerTime / 60.0:.0f} min per t' since t' {reference[0]:.2f}"
             else:
                 detail = f"t' {now:.2f} of {job.target:.1f}"
+
+    elif job.kind == 'foam':
+        times = [float(value) for value in foamTimePattern.findall(tail)]
+        clocks = [float(value) for value in foamClockPattern.findall(tail)]
+        if times and clocks:
+            now, wall = times[-1], clocks[-1]
+            share = now / job.target if job.target else 0.0
+            # The solver's own clock: a log read through a share such as \\wsl.localhost may not
+            # carry its creation time
+            elapsed = wall
+            # A resumed run restarts the solver's clock
+            if job.samples and wall < job.samples[-1][0]:
+                job.samples.clear()
+            if not job.samples or job.samples[-1][1] != now:
+                job.samples.append((wall, now))
+            job.samples[:] = [sample for sample in job.samples if wall - sample[0] <= rateWindow] or job.samples[-1:]
+            first = job.samples[0]
+            detail = f'time {now:.4f} of {job.target:.4f} s'
+            if now > first[1]:
+                left = (job.target - now) * (wall - first[0]) / (now - first[1])
+                minutes = (wall - first[0]) / 60.0
+                detail += (f', rate over the last {minutes:.0f} min' if wall - first[0] >= rateMinimum
+                           else f', rate over {minutes:.0f} min watched')
+            else:
+                detail += ', measuring the rate'
 
     if finished:
         state, share, left = f'finished ({finished.split()[1]})', 1.0, 0.0
