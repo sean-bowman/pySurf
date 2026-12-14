@@ -23,6 +23,12 @@ This guide takes OpenFOAM from nothing installed to a 3D plunging breaker peelin
     - [2D run](#2d-run)
     - [Acceptance criteria](#acceptance-criteria)
     - [Grid convergence](#grid-convergence)
+    - [Recorded result](#recorded-result)
+  - [Validation: the Surf Ranch overturn against a DNS (2D)](#validation-the-surf-ranch-overturn-against-a-dns-2d)
+    - [The DNS's problem](#the-dnss-problem)
+    - [Writing and running the case](#writing-and-running-the-case)
+    - [Reading it](#reading-it)
+    - [Surf Ranch result](#surf-ranch-result)
   - [The 3D breaking wave: a soliton peeling along an oblique reef](#the-3d-breaking-wave-a-soliton-peeling-along-an-oblique-reef)
     - [3D setup](#3d-setup)
     - [3D run](#3d-run)
@@ -37,10 +43,11 @@ This guide takes OpenFOAM from nothing installed to a 3D plunging breaker peelin
 | --- | --- | --- | --- |
 | 1 | `damBreak` tutorial | 2,268 (2D) | Case structure, the `interFoam` VOF solver, ParaView |
 | 2 | `solitaryGrimshaw` tutorial | 411,600 (3D) | Wave generation and absorption boundary conditions, parallel runs |
-| 3 | `cases/solitaryBreaking2D` | 69,254 (2D) | A breaking wave validated against a published benchmark |
-| 4 | `cases/breakingWave3D` | 1,444,320 (3D) | A 3D plunging breaker on a turned reef |
+| 3 | `cases/solitaryBreaking2D` | 69,254 (2D) | A breaking wave against a published benchmark, and a wave maker that falls short |
+| 4 | `tools/makeSurfRanch2D.py` | 152,544 to 2,440,704 (2D) | A two-phase overturn against a DNS, on three grids |
+| 5 | `cases/breakingWave3D` | 1,444,320 (3D) | A 3D plunging breaker on a turned reef |
 
-Steps 3 and 4 live in this folder. `tools/makeBlockMeshDict.py` writes their meshes and `tools/analyzeBreaking2D.py` measures the 2D breaking point against the benchmark.
+Steps 3 to 5 live in this folder. `tools/makeBlockMeshDict.py` writes the meshes of steps 3 and 5 and `tools/analyzeBreaking2D.py` measures the 2D breaking point against the benchmark; `tools/makeSurfRanch2D.py` writes the whole case of step 4, and `validation/openFoam/surfRanchOverturn.py` in pySurf reads it.
 
 ### Which OpenFOAM
 
@@ -229,6 +236,51 @@ python3 ../../tools/makeBlockMeshDict.py solitaryBreaking2D --cell 0.014 --outpu
 
 The analysis also prints the water the wave maker added against the volume a first-order solitary wave of the same height carries (2H/k per unit width). This is a sanity check on the wave maker, not a validation.
 
+### Recorded result
+
+At 0.02 m cells the wave breaks at Hb/h0 = 0.377, 20.8 percent under Grilli's 0.476, which fails the 10 percent criterion; hb/h0 = 0.307 passes at -11.1 percent. The wave maker added 0.289 m^2 of water per unit width against the 1.265 m^2 of a first-order solitary wave of the same height: the wave it makes is far smaller than the one asked for, so the case tests the wave maker more than the breaking, and it does not validate the solver. The Surf Ranch case below writes its soliton into the starting fields instead.
+
+## Validation: the Surf Ranch overturn against a DNS (2D)
+
+Feddersen et al. (2024) ran the Surf Ranch soliton's overturn as a two-phase DNS in Basilisk, in 2D. This case runs their no-wind problem in interFoam, on three grids, and reads it with the code pySurf uses to judge its own boundary element and particle models against the same DNS.
+
+### The DNS's problem
+
+| Item | Value |
+| --- | --- |
+| Fluids | Re_w = sqrt(g h0^3) / nu_w = 4e4 and Bo = (rho_w - rho_a) g h0^2 / sigma = 4000 at h0 = 1 m: nu_w = 7.83e-5 m^2/s, nu_a = 1.41e-3 m^2/s (mu_a / mu_w = 0.018), rho_a / rho_w = 0.001, sigma = 2.45 N/m; laminar |
+| Wave | The Green-Naghdi soliton a0 = 0.6 m centered at x = 15 m, with its velocity, written into the starting fields; still air |
+| Bed | Flat at z = -1 m to x = 30 m, a 0.0693 face to a shelf 0.371 m deep from x = 39.08 m, the shelf to x = 60 m; no slip |
+| Ends | No-slip walls from the bed to still water at x = 0 and 60 m, open air above them, a free-slip ceiling at z = 10 m |
+| Mesh | Structured, one cell across; square cells of side h0/40, h0/80 or h0/160 in the band x = 4 to 48 m, z = -0.3 to 1.0 m, graded outside it |
+| Output | `alpha.water` every 0.01 sqrt(h0/g) from t~ = 18.8, the DNS's output interval; every field each sqrt(h0/g) |
+
+The DNS's jet lands at t~ = 19.96, x = 42.05 m, its overturn H_I / h0 = 0.64, A_O / H_I^2 = 0.352, A_J / H_I^2 = 0.22 and theta_O = 33 degrees.
+
+### Writing and running the case
+
+```bash
+python tools/makeSurfRanch2D.py 160 //wsl.localhost/Ubuntu-24.04/home/<user>/foam/surfRanch/surfRanch2D-160 --endTime 20.6
+wsl.exe -d Ubuntu-24.04 --exec bash /home/<user>/foam/surfRanch/surfRanch2D-160/run.sh
+```
+
+`run.sh` runs the case's `Allrun` (mesh, starting fields, decomposition, the solver on four ranks, reconstruction) with OpenFOAM's environment and ends `run.log` with a `RUN-END` line, so the run can be launched detached from Windows. On four cores the three grids take 21 minutes, 3.7 hours and 47 hours of solver time. To pause a run, set `stopAt writeNow;` in its `system/controlDict`; `run.sh ./Allrun.resume` carries it on from the latest time that holds every field. OpenFOAM counts write times from the restart, so a resumed run's frames fall off the 0.01 sqrt(h0/g) grid.
+
+### Reading it
+
+From pySurf's root:
+
+```bash
+python validation/openFoam/surfRanchOverturn.py read //wsl.localhost/Ubuntu-24.04/home/<user>/foam/surfRanch/surfRanch2D-160 160
+python validation/openFoam/surfRanchOverturn.py converge
+```
+
+The surface is the `alpha.water` = 0.5 contour; impact is the DNS's definition, the first frame with the jet's underside within 0.015 h0 of the water below it; the overturn's measures come from pySurf's `BreakingWave.touchdownJet`. The criteria, set before the runs, are pySurf's own on the h0/160 grid: impact x within 0.5 h0, H_I within 5 percent, A_O / H_I^2 within 15, A_J / H_I^2 within 20 and theta_O within 5 degrees, and each measure moving by under half its band from h0/80 to h0/160.
+
+### Surf Ranch result
+
+interFoam fails as set at h0/160. The jet lands at t~ = 19.70 and x = 41.54 h0, 0.51 h0 short of the DNS against a 0.5 h0 band. H_I / h0 = 0.655 (+2.4 percent) and theta_O = 37.9 degrees (+4.9) pass. The overturn is too small: A_O / H_I^2 = 0.275 (-21.8 percent against a 15 percent band) and A_J / H_I^2 = 0.162 (-26.4 against 20). The overturn's size is not grid-converged: A_O / H_I^2 grows by about 0.06 with each halving of the cells (0.156, 0.218, 0.275), and the jet lands 0.2 to 0.25 h0 farther along each time, so the convergence criterion fails on A_O and on theta_O. `validation/openFoam/README.md` in pySurf carries the full readings and the cross-checks against pySurf's own models.
+
 ## The 3D breaking wave: a soliton peeling along an oblique reef
 
 The wave is the Surf Ranch soliton of Feddersen et al. (2024): a0/h0 = 0.6 on a 0.0693 reef face rising to a flat 0.371 h0 deep. Their 2D two-phase DNS of it is the reference for overturn shape at jet impact that `pysurf.OverturningWave` is validated against. Here the toe of the face and the edge of the flat turn 25 degrees from the incoming crest across a 4 m span. The wave reaches the reef first at y = 0, breaks there first, and the break travels across the span. That is a peeling plunging breaker, the 3D structure a surfer rides.
@@ -277,7 +329,7 @@ The 3D case is unvalidated: no published measurement or simulation of a solitary
 2. **Water volume.** `postProcessing/waterVolume` records the water volume; it should rise by the wave's volume as the wave enters and then hold steady.
 3. **Resolution.** Rerun at 0.04 m cells; the position where breaking starts along the span should move by less than a cell size.
 
-The 2D validation above shows the solver breaks a solitary wave in the right place. It does not show that the 3D splash-up, the spanwise structure of the broken wave, or the air entrained in the tube are right; at 12 cells per wave height they are not resolved.
+Neither 2D case above validates interFoam's breaking. The benchmark run breaks 21 percent low because its wave maker makes too small a wave, and the Surf Ranch overturn fails as set at h0/160 with its size not grid-converged. This case's 0.05 m cells are twice the coarsest Surf Ranch grid's (h0/40), on which the jet landed 0.96 h0 short of the DNS with an overturn area 56 percent small. At 12 cells per wave height the break position, the 3D splash-up, the spanwise structure of the broken wave and the air entrained in the tube are not resolved.
 
 ## Troubleshooting
 

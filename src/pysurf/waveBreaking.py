@@ -13,6 +13,8 @@ positions directly:
     frontFaceLean           how far the shoreward face of the crest leans forward of vertical
     particleSurface         the smoothed free surface: the one-half contour of a kernel-smoothed
                             fluid fraction, sorted into the surface, pockets of air and drops
+    gridSurface             the same sorting for any fluid fraction on a grid, such as a
+                            volume-of-fluid field's cell values
     contourFace             the crest and the least dx/ds of the front face on that surface
     airShare                how much of a closed contour lies where an open surface had air
     waterlineX              the landward tip of the water sheet on the beach
@@ -373,9 +375,38 @@ def particleSurface(positions: np.ndarray, spacing: float, lower: np.ndarray, up
 
     '''
 
+    gridX, gridY, fraction = fluidFraction(positions, spacing, lower, upper, smoothingRatio, volumes)
+
+    return gridSurface(gridX, gridY, fraction)
+
+def gridSurface(gridX: np.ndarray, gridY: np.ndarray, fraction: np.ndarray) -> ParticleSurface:
+
+    '''
+
+    The free surface of a fluid fraction on a grid: its one-half contours sorted into the surface,
+    pockets of air and drops of water, as `particleSurface` sorts a particle cloud's. The fraction
+    may be a particle cloud's smoothed one (`fluidFraction`) or a volume-of-fluid field's cell values
+    on the grid of their centers.
+
+    A contour that closes on itself surrounds either air or water; the mean fraction of the grid
+    nodes inside it says which. A contour that ends on the grid's edges is part of the surface the
+    grid cuts across, and the longest of them is the surface.
+
+    Parameters:
+    -----------
+    gridX, gridY : np.ndarray
+        Node coordinates along x and y, increasing, shapes (Nx,) and (Ny,) [m]
+    fraction : np.ndarray
+        Fluid fraction at the nodes, 1 in the water and 0 in the air, shape (Ny, Nx)
+
+    Returns:
+    --------
+    ParticleSurface : the surface, the pockets and the drops
+
+    '''
+
     from matplotlib.path import Path
 
-    gridX, gridY, fraction = fluidFraction(positions, spacing, lower, upper, smoothingRatio, volumes)
     lines = _halfContours(gridX, gridY, fraction)
 
     surface, pockets, drops = np.zeros((0, 2)), [], []
