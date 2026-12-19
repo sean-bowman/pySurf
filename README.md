@@ -661,7 +661,7 @@ python -m pysurf.WaterSim   # Run default sloshing tank
 | `buoySpectra` | Measured seas from NDBC's realtime and historical spectral files (CDIP buoys included), the directional spreading from r1, r2, alpha1, alpha2, and a sea built from a record. H_m0 from the spectra matches NDBC's own heights at station 46086 over 2025 within 2.9 % |
 | `sgnSolver` | Serre-Green-Naghdi equations: shallow-water finite volumes with hydrostatic reconstruction, the dispersive tridiagonal solve, the Tissier breaking switch, Kennedy et al.'s eddy viscosity and Kazolea and Ricchiuto's turbulent kinetic energy closure as options, bed friction, and wave sources for a regular wave and for any sea with its bound long waves, with sponges or relaxation zones at the ends |
 | `sgnHandoff` | An SGN state handed to the boundary element model: wall placement, bore smoothing, the surface potential from a Neumann solve |
-| `bemSolver` | Fully nonlinear potential flow by boundary elements: the Lagrangian free surface, regridding and smoothing, jet and overturn measures, and the flow inside the water (velocity, and pressure from $\phi_t$) |
+| `bemSolver` | Fully nonlinear potential flow by boundary elements: the Lagrangian free surface, regridding and smoothing, jet and overturn measures, and the flow inside the water (velocity, and pressure from $\phi_t$); generators: a pressure on the free surface, a bed that moves and the left wall as a piston, which can also absorb the waves that come back to it. Against linear theory with absorption on: regular waves within 0.4% of Biesel's height, a focused group within 0.3% of its crest, and the share of a wave sent back within 0.0022 over each packet's own frequencies, though that check fails as set at one spectral line in each of two cases ([validation/bemGenerators/](validation/bemGenerators/README.md#the-absorbing-piston)) |
 | `sphHandoff` | The potential flow handed to SPH particles in a window: seeding, density from the pressure, boundary pressure, piston |
 | `sliceStack` | A 3D potential flow from 2D boundary element slices across a bed that varies along the crest (strip theory), run in parallel; the spanwise velocity from the slices' potentials |
 | `bathymetry` | The bed as a 2D polyline: elevation, depth, slope, normal, shoreline, equal-arc sampling, sand outline. In 3D a height field (`HeightField`) from a numpy grid, a function, an x, y, z text file or a triangle mesh: smoothed, cropped, turned into a wave's frame, and where it starts to shoal. A 2D profile along a line through a mesh |
@@ -680,7 +680,10 @@ python -m pysurf.WaterSim   # Run default sloshing tank
 | `waveMakers` | Piston wave maker; paddle signals for a piston or a flap (any long-crested sea, a regular wave with Madsen's second harmonic, Goring's solitary wave, a pool's firing program); `Paddle`, which drives a bed's offshore wall as a piston or flap in the solver, from the host or on the GPU, and can take in the waves that come back to it, with a return toward its rest place for long runs; `DampingZone`, which takes waves out at the other end; first-order and exact solitary wave initial conditions, in 2D and across a 3D bed |
 | `waveBreaking` | For particles: free-surface profile, front face lean, breaking tracker, waterline and runup, kinematic breaking detector. For surface profiles: crest, wave front and its steepest slope, breaking tracker |
 | `waveQuality` | What a surfer judges a wave by: peel angle, peel rate, downline velocity, ride and shoulder from sections' breaking points and the crest; vortex ratio, $W/L$, $A_O/H_I^2$ and $\theta_O$ at jet impact; skewness and asymmetry of a surface record |
-| `constants` | Gravity, and water's density, viscosity and surface tension at any temperature and salinity (`Water`) |
+| `airNetwork` | The air side of a pneumatic generator: a fan curve charging a plenum, compressible-orifice valves on opening programs, polytropic chambers whose air volume follows their water level, and chamber firing sequences. Checked against closed forms (choked and subsonic blowdown, a plenum charged by a fan, a shut chamber over a moving column) within 2e-10 ([validation/bemGenerators/](validation/bemGenerators/README.md#the-air-network)); not validated against hardware |
+| `chamberTheory` | Linear theory of a pneumatic chamber behind a thin lip (Porter 2025, revisiting Evans and Porter 1995): scattering and radiation coefficients by Galerkin's method over the gap under the lip, the chamber's pressure, and the efficiency for a turbine with the air's compressibility. Reproduces Porter's Table 1 within 4.1e-5 and his figures 2, 4 and 5 within medians of 2e-3 and 2e-4; fails as set on his figure 3, drawn with another turbine scaling ([validation/bemGenerators/](validation/bemGenerators/README.md#chamber-theory)) |
+| `bemChamber` | A pneumatic chamber in the boundary element model: a lip piercing the surface splits the sea from a chamber that the right wall closes, all on one closed boundary, with the chamber's pressure imposed or set by a linear turbine with the air's compressibility. Against Porter's linear theory: scattering passes at $Kh$ = 0.8 to 2.5 ($E$ within 0.023, $|p_i|$ within 2.0%); radiation passes at 0.8 and 1.5 and fails as set at 2.5 (-4.9%), an error that falls in proportion to the lip's thickness, which the theory leaves out; the energy balance fails as set (1.6e-4 to 7.7e-4 of the energy against 1e-4) ([validation/bemGenerators/](validation/bemGenerators/README.md#chamber-in-the-boundary-element-model)) |
+| `constants` | Gravity; water's density, viscosity and surface tension at any temperature and salinity (`Water`); dry air's gas constant and heat ratio, and the standard atmosphere |
 
 ### Shared
 
@@ -749,7 +752,7 @@ repo_root/
         ├── palette.py               Surfy Pastels figure colors
         ├── exports.py               STL and text output
         ├── units.py                 Unit registry and conversion
-        ├── constants.py             Gravity and water properties (`Water`)
+        ├── constants.py             Gravity, water properties (`Water`), dry air and the standard atmosphere
         ├── errors.py                Exception family
         ├── validation.py            Input rule vocabulary
         ├── waveTheory.py            Linear and solitary wave mechanics, breaking criteria
@@ -776,6 +779,9 @@ repo_root/
         ├── sgnSolver.py             Serre-Green-Naghdi equations and the breaking switch
         ├── sgnHandoff.py            SGN state to the boundary element model
         ├── waveMakers.py            Piston wave maker, paddle signals and paddle, solitary initial condition
+        ├── airNetwork.py            Pneumatic generator air side: fan, plenum, valves, chambers
+        ├── chamberTheory.py         Linear theory of a chamber behind a lip (Porter 2025)
+        ├── bemChamber.py            The chamber behind a lip in the boundary element model
         ├── waveBreaking.py          Free surface, breaking point, runup
         ├── waveQuality.py           Peel angle and speeds, ride, shoulder, vortex ratio, skewness and asymmetry
         │

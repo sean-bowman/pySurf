@@ -3,8 +3,9 @@
 
 '''
 
-Physical constants shared by every pySurf model: gravity, and the properties of the water a board
-rides on.
+Physical constants shared by every pySurf model: gravity, the properties of the water a board rides
+on, and those of the air a pneumatic wave generator drives it with (dry air, the standard
+atmosphere).
 
 Gravity is the standard value, derived from the unit registry rather than typed, so it cannot
 drift from its definition. The models default to the reference values of pure water at 20 degC
@@ -82,6 +83,15 @@ freshwaterKinematicViscosity: float = 1.0034e-6   # [m^2/s]
 
 # Surface seawater, about 35 g/kg salinity
 seawaterDensity: float = 1025.0                   # [kg/m^3]
+
+# Dry air: molar mass of the US Standard Atmosphere (1976) [kg/mol], specific gas constant from the SI molar gas
+# constant [J/(kg K)], heat capacity ratio near room temperature, and the standard sea-level pressure [Pa] and
+# temperature [K]
+airMolarMass: float = 0.0289644
+airGasConstant: float = Quantity(1.0, 'molar_gas_constant').to('J / mol / K').magnitude / airMolarMass
+airHeatRatio: float = 1.4
+atmosphericPressure: float = Quantity(1.0, 'atm').to('Pa').magnitude
+atmosphericTemperature: float = 288.15
 
 #----------------------------------------------------------------------#
 # -- Water Properties -- #

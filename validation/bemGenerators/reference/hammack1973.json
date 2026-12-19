@@ -1,0 +1,81 @@
+{
+ "source": "Hammack, J.L. (1973), A note on tsunamis: their generation and propagation in an ocean of uniform depth, J. Fluid Mech. 60(4), 769-799",
+ "digitized": "2026-12-14, from the CaltechAUTHORS scan rendered at 400 dpi; figure 7a read between its own nearest axis ticks, allowing for the scan's skew of 2 to 6 px across a panel; figure 10a calibrated at 4800 px per unit of eta/h from its ticks; figures 5a and 6a on their decade lines (about 211 px a decade); a peak is the centre of the curve's trace at its highest column",
+ "readingUncertainty": "about 0.015 of eta/zeta_0 in figure 7a's impulsive and transitional rows and 0.004 in its creeping row; about 0.002 of eta/h in figure 10a",
+ "bedMotion": "exponential, zeta = zeta_0 (1 - exp(-alpha t)), alpha = 1.11 / t_c (eq. 18); the block from the tank's end wall, x = 0, to x = b",
+ "figure7a": {
+  "description": "b/h = 12.2; the leading wave's peak eta/zeta_0 at x/h = 0 and x/h = b/h, measured (dashed, zeta_0 > 0) and linear theory (solid)",
+  "impulsive": {
+   "zeta0OverH": 0.2,
+   "timeSizeRatio": 0.069,
+   "measured": {
+    "x0": 0.958,
+    "xb": 0.53
+   },
+   "linear": {
+    "x0": 0.958,
+    "xb": 0.483
+   },
+   "note": "at x = 0 the two traces merge on the plateau; at x = b the dashed trace stands above the solid"
+  },
+  "transitional": {
+   "zeta0OverH": 0.1,
+   "timeSizeRatio": 0.39,
+   "measured": {
+    "x0": 0.871,
+    "xb": 0.431
+   },
+   "linear": {
+    "x0": 0.871,
+    "xb": 0.469
+   },
+   "note": "at x = 0 the traces merge; at x = b the dashed trace is the lower"
+  },
+  "creeping": {
+   "zeta0OverH": 0.3,
+   "timeSizeRatio": 8.7,
+   "measured": {
+    "x0": 0.124,
+    "xb": 0.119
+   },
+   "linear": {
+    "x0": 0.112,
+    "xb": 0.105
+   },
+   "note": "the dashed trace is the upper at both gauges"
+  },
+  "calibrationNote": "The solid (linear) curves of figure 7a read 2 to 8 percent under Hammack's eq. 22 integrated here, under the same linear curves in his figures 5a and 6a, and under his text (the impulsive surface reaching zeta_0 at x = 0 and zeta_0 / 2 at x = b, where figure 7a shows 0.958 and 0.483). Figure 10b's linear plateau reads 0.050 = zeta_0 / 2, so that figure's calibration holds. The measured curves of figure 7a share its axes; the criteria take them as read."
+ },
+ "figure10a": {
+  "description": "b/h = 12.2, zeta_0/h = 0.1, t_c (gh)^(1/2) / b = 0.148, h = 5 cm; measured leading-wave peak eta/h at (x - b)/h = 0, 20, 180 and 400, against t (g/h)^(1/2) - (x - b)/h",
+  "peaks": {
+   "0": 0.046,
+   "20": 0.054,
+   "180": 0.058,
+   "400": 0.053
+  },
+  "peakTimes": {
+   "0": 21.1,
+   "20": 5.0,
+   "180": 6.3,
+   "400": 5.8
+  },
+  "note": "at (x - b)/h = 0 the leading wave is a plateau from about 3 to 23 and its highest point is read; Hammack estimates viscosity took about 57 percent of the leading soliton's height by 400"
+ },
+ "figures5a6a": {
+  "description": "the linear curve for b/h = 12.2 (exponential motion) of figure 5a (x/h = 0) and figure 6a (x/h = b/h), eta_0/zeta_0 at the time-size ratio",
+  "x0": {
+   "0.069": 1.0,
+   "0.39": 0.9,
+   "8.70": 0.124
+  },
+  "xb": {
+   "0.069": 0.495,
+   "0.39": 0.484,
+   "6.0": 0.144,
+   "8.70": 0.116,
+   "15.0": 0.0694
+  },
+  "note": "at 0.069 the x = 0 curve lies on the 10^0 line; data symbols crowd the curve at 0.39 and 8.70, where the reading uncertainty is about 3 percent"
+ }
+}

@@ -20,6 +20,9 @@ The ways a wave enters an SPH simulation, and leaves it.
                         the GPU; it can take in the waves that come back to it (`absorbing`)
     DampingZone         a stretch of water whose horizontal velocity is damped, in front of a wall,
                         so the waves that reach it do not come back
+    BlockBedMotion      a block of the bed beside the left wall rising or falling, as Hammack's
+                        (1973) tsunami generator moved, for the boundary element model's moving bed
+                        (`bemSolver.BemSolver.moveBed`)
     solitaryWaveFluid   an initial condition: fluid particles laid under a first-order solitary
                         wave already in motion, with the velocity field that carries it
     exactSolitaryWaveFluid
@@ -41,6 +44,8 @@ Biesel, F. & Suquet, F. (1951) -- Les appareils generateurs de houle en laborato
     Blanche 37(2), 147-165.
 Goring, D.G. (1978) -- Tsunamis: the propagation of long waves onto a shelf, W.M. Keck Laboratory
     report KH-R-38, California Institute of Technology (the solitary wave paddle).
+Hammack, J.L. (1973) -- A note on tsunamis: their generation and propagation in an ocean of uniform
+    depth, J. Fluid Mech. 60(4), 769-799 (the block's two time histories, his eqs. 18 and 19).
 Madsen, O.S. (1971) -- On the generation of long waves, J. Geophys. Res. 76(36), 8672-8683.
 Schäffer, H.A. & Skourup, J. (1996) -- Active absorption of multidirectional waves, Proc. 25th Int.
     Conf. Coastal Engineering, 55-66 (the balance at an absorbing paddle).
@@ -122,6 +127,11 @@ water ahead of a 1:10 reef face that sends back about a sixth of each wave (kd =
 by linear shoaling, the piston makes 68.5 mm at 128 particles per depth and 68.4 mm at 256 over the last
 four of 12 periods, against the flume's 68.4 mm (bound 5 percent). The same check's waves break 30 to 37
 percent higher than the flume's breaker indices; the README records that failure with the breaking model.
+
+`BlockBedMotion` is checked through the boundary element model's moving bed in
+tests/testBemGenerators.py (see `bemSolver`'s validation status): the water it lifts against the
+volume it displaces. Its wave in that model is validated against Hammack's (1973) linear theory and
+fails as set against his measurements at the block's edge (validation/bemGenerators).
 
 Not validated: the flap's absorption, absorption and damping in 3D, the wave a paddle makes at kd above
 1 apart from that one incident height, and irregular second-order generation.
@@ -1562,3 +1572,125 @@ def exactSolitaryBoundaryPressure3D(field: HeightField, positions: np.ndarray, h
     wet = referenceZ < level + surface
 
     return np.where(wet, np.maximum(pressure, 0.0) + gravity * (referenceZ - positions[:, 2]), 0.0)
+
+#----------------------------------------------------------------------#
+# -- Boundary Element Generators -- #
+#----------------------------------------------------------------------#
+
+class BlockBedMotion:
+
+    '''
+
+    A block of the bed, from the left wall to `halfWidth` beyond it, moving vertically as one piece:
+    Hammack's (1973) tsunami generator, whose block stood against the tank's end wall, the plane of
+    symmetry of a block twice as wide. Two time histories, his eqs. 18 and 19:
+
+        exponential     zeta(t) = zeta_0 (1 - exp(-alpha t)),    alpha = 1.11 / t_c
+        halfSine        zeta(t) = zeta_0 (1 - cos(pi t / t_c)) / 2 until t_c, zeta_0 after
+
+    t_c is his characteristic time: where the exponential motion has covered two thirds of zeta_0,
+    and the whole length of the half-sine one.
+
+    `bemSolver.BemSolver.moveBed` calls it with the bed's nodes at rest and a time; it returns the
+    bed's nodes and velocities then. The block's top stands zeta above its rest and moves at
+    zeta'; once it stands out of the bed, its edge is a vertical face from the top's corner to the
+    bed beyond, cut at about the bed's spacing there. The face slides along itself and carries no
+    flux, and its foot stays still with the bed beyond it. A falling block opens the face below
+    the bed.
+
+    Parameters:
+    -----------
+    halfWidth : float
+        b, the block's width from the left wall [m]
+    rise : float
+        zeta_0, its total displacement, positive up [m]
+    characteristicTime : float
+        t_c [s]
+    history : str
+        'exponential' or 'halfSine'
+
+    Raises:
+    -------
+    InvalidInputError : For a width or characteristic time that is not positive, or another history.
+
+    '''
+
+    def __init__(self, halfWidth: float, rise: float, characteristicTime: float, history: str = 'exponential') -> None:
+
+        if halfWidth <= 0.0:
+            raise InvalidInputError("The block's width must be positive.", parameterName = 'halfWidth', value = halfWidth,
+                                    validRange = '> 0')
+        if characteristicTime <= 0.0:
+            raise InvalidInputError('The characteristic time must be positive.', parameterName = 'characteristicTime',
+                                    value = characteristicTime, validRange = '> 0')
+        if history not in ('exponential', 'halfSine'):
+            raise InvalidInputError('The block moves on an exponential or a half-sine history.', parameterName = 'history',
+                                    value = history, validRange = "'exponential' or 'halfSine'")
+        self.halfWidth, self.rise = float(halfWidth), float(rise)             # [m]
+        self.characteristicTime, self.history = float(characteristicTime), history  # [s]
+
+    def displacement(self, t: float) -> float:
+        '''zeta(t), the block's rise above its rest [m]; zero before the motion starts at t = 0.'''
+        if t <= 0.0:
+            return 0.0
+        if self.history == 'exponential':
+            return self.rise * -math.expm1(-1.11 * t / self.characteristicTime)
+        return self.rise * (0.5 * (1.0 - math.cos(math.pi * min(t, self.characteristicTime) / self.characteristicTime)))
+
+    def velocity(self, t: float) -> float:
+        '''zeta'(t) [m/s]; the exponential history starts at its full speed, as Hammack's eq. 18 does.'''
+        if t < 0.0:
+            return 0.0
+        alpha = 1.11 / self.characteristicTime
+        if self.history == 'exponential':
+            return self.rise * alpha * math.exp(-alpha * t)
+        if t >= self.characteristicTime:
+            return 0.0
+        return self.rise * 0.5 * math.pi / self.characteristicTime * math.sin(math.pi * t / self.characteristicTime)
+
+    def displacedArea(self, t: float) -> float:
+        '''The water the block has pushed up at time t, per unit width: b zeta(t) [m^2].'''
+        return self.halfWidth * self.displacement(t)
+
+    def __call__(self, restBed: np.ndarray, t: float) -> tuple[np.ndarray, np.ndarray]:
+
+        '''
+
+        The bed's nodes from the left wall to the right and their velocities at time t [s], given its
+        nodes at rest.
+
+        Raises:
+        -------
+        InvalidInputError : If the block reaches the right wall.
+
+        '''
+
+        restBed = np.asarray(restBed, dtype = float)
+        edge = restBed[0, 0] + self.halfWidth                                  # [m]
+        if edge >= restBed[-1, 0]:
+            raise InvalidInputError('The block reaches the right wall.', parameterName = 'halfWidth',
+                                    value = self.halfWidth, validRange = f'< {restBed[-1, 0] - restBed[0, 0]}')
+        zeta, speed = self.displacement(t), self.velocity(t)
+        tolerance = 1e-9 * (restBed[-1, 0] - restBed[0, 0])
+        edgeZ = float(np.interp(edge, restBed[:, 0], restBed[:, 1]))
+        inside, beyond = restBed[restBed[:, 0] < edge - tolerance], restBed[restBed[:, 0] > edge + tolerance]
+        top = np.vstack([inside, [[edge, edgeZ]]])
+        top[:, 1] += zeta
+        spacing = float(min(edge - inside[-1, 0], beyond[0, 0] - edge))
+
+        # The edge's face, from the top's corner to its foot on the bed beyond, at about the bed's
+        # spacing; until the block stands out of the bed the foot is a second node on the corner, so
+        # the flux jumps there (`bemSolver.solveBoundary` joins the pair)
+        if abs(zeta) <= 1e-6 * spacing:
+            nodes = np.vstack([top, top[-1:], beyond])
+            velocity = np.zeros_like(nodes)
+            velocity[:len(top), 1] = speed
+            return nodes, velocity
+        count = max(1, int(math.ceil(abs(zeta) / spacing)))
+        faceZ = edgeZ + zeta * (1.0 - np.arange(1, count + 1) / count)
+        face = np.column_stack([np.full(count, edge), faceZ])
+        nodes = np.vstack([top, face, beyond])
+        velocity = np.zeros_like(nodes)
+        velocity[:len(top), 1] = speed
+
+        return nodes, velocity

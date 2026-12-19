@@ -1,0 +1,557 @@
+{
+ "date": "2026-12-18",
+ "table1": {
+  "rows": {
+   "0": {
+    "scatteredFlux": [
+     -0.19812831941035314,
+     1.6912072785312584
+    ],
+    "radiatedFlux": [
+     0.14373895318997384,
+     -1.2269440560885543
+    ],
+    "errors": [
+     3.831941035314923e-05,
+     2.8953189973840443e-05
+    ]
+   },
+   "1": {
+    "scatteredFlux": [
+     -0.19699361787913752,
+     1.689531715067013
+    ],
+    "radiatedFlux": [
+     0.1455583529895437,
+     -1.2243572453282574
+    ],
+    "errors": [
+     4.361787913753634e-05,
+     2.8352989543706242e-05
+    ]
+   },
+   "2": {
+    "scatteredFlux": [
+     -0.19699147254850513,
+     1.6895329077766155
+    ],
+    "radiatedFlux": [
+     0.14555699781204307,
+     -1.2243585931191587
+    ],
+    "errors": [
+     4.147254850514481e-05,
+     2.69978120430725e-05
+    ]
+   }
+  },
+  "errorP2": 4.147254850514481e-05,
+  "criterion": 0.001,
+  "convergenceP2toP6": 6.260501668180644e-10,
+  "convergenceCriterion": 1e-05,
+  "passes": true
+ },
+ "identities": {
+  "error": 3.672114959994495e-16,
+  "criterion": 1e-12,
+  "passes": true
+ },
+ "lowFrequency": {
+  "values": {
+   "0.125": 2.003702366318662,
+   "0.25": 2.0045299817107254,
+   "0.5": 2.0059188368450624,
+   "1.0": 2.007712611786872
+  },
+  "error": 0.003856305893435996,
+  "criterion": 0.01,
+  "passes": true
+ },
+ "figure2": {
+  "curves": {
+   "0.125": {
+    "points": 168,
+    "medianDifference": 0.001927238259381528,
+    "p90Difference": 0.007847306755411858,
+    "theoryPeak": [
+     1.59,
+     12.89346960140781
+    ],
+    "tracedPeak": [
+     1.5903,
+     12.8315
+    ],
+    "peakError": 0.004829490036847517,
+    "peakShift": -0.00029999999999996696,
+    "passes": true
+   },
+   "0.25": {
+    "points": 165,
+    "medianDifference": 0.0018951364807996418,
+    "p90Difference": 0.004356603730664266,
+    "theoryPeak": [
+     1.375,
+     6.885664156419648
+    ],
+    "tracedPeak": [
+     1.3716,
+     6.8804
+    ],
+    "peakError": 0.0007650945322434932,
+    "peakShift": 0.0034000000000000696,
+    "passes": true
+   },
+   "0.5": {
+    "points": 164,
+    "medianDifference": 0.0019347374879416651,
+    "p90Difference": 0.0044184371202005985,
+    "theoryPeak": [
+     1.055,
+     3.832989922258857
+    ],
+    "tracedPeak": [
+     1.0309,
+     3.8261
+    ],
+    "peakError": 0.001800768996852442,
+    "peakShift": 0.02410000000000001,
+    "passes": true
+   },
+   "1.0": {
+    "points": 120,
+    "medianDifference": 0.0016811272222341245,
+    "p90Difference": 0.003843517962975479,
+    "theoryPeak": [
+     0.555,
+     2.4418597569495972
+    ],
+    "tracedPeak": [
+     0.5121,
+     2.4348
+    ],
+    "peakError": 0.0028995223219965283,
+    "peakShift": 0.04290000000000005,
+    "passes": true
+   }
+  },
+  "passes": true
+ },
+ "efficiency": {
+  "geometryMedians": {
+   "figure3Caption": 0.00014147730219327137,
+   "figure4Caption": 0.3493677555162543
+  },
+  "geometry": "figure3Caption",
+  "chamberLength": 0.696,
+  "lipDraft": 0.25,
+  "figures": {
+   "figure3": {
+    "Emax": {
+     "points": 27,
+     "medianDifference": 0.00017218501361526695,
+     "p90Difference": 0.0002984732374059941,
+     "theoryPeak": [
+      1.455,
+      0.9999998754899976
+     ],
+     "tracedPeak": [
+      3.0696,
+      0.3707
+     ],
+     "peakError": 0.6292998754899977,
+     "peakShift": -1.6145999999999998,
+     "tracedPixels": 222,
+     "judged": false,
+     "passes": false
+    },
+    "0.25": {
+     "points": 173,
+     "medianDifference": 0.04850102793448813,
+     "p90Difference": 0.06212259599375565,
+     "theoryPeak": [
+      0.535,
+      0.4981904292198158
+     ],
+     "tracedPeak": [
+      0.6137,
+      0.5543
+     ],
+     "peakError": -0.05610957078018419,
+     "peakShift": -0.07869999999999999,
+     "tracedPixels": 1194,
+     "judged": true,
+     "passes": false
+    },
+    "0.5": {
+     "points": 172,
+     "medianDifference": 0.04571851705995267,
+     "p90Difference": 0.06833975551249401,
+     "theoryPeak": [
+      0.895,
+      0.7190409364162187
+     ],
+     "tracedPeak": [
+      0.9519,
+      0.7764
+     ],
+     "peakError": -0.05735906358378129,
+     "peakShift": -0.05689999999999995,
+     "tracedPixels": 1550,
+     "judged": true,
+     "passes": false
+    },
+    "1.0": {
+     "points": 175,
+     "medianDifference": 0.02322429862460018,
+     "p90Difference": 0.04388231694848423,
+     "theoryPeak": [
+      1.27,
+      0.9214155068133635
+     ],
+     "tracedPeak": [
+      1.3118,
+      0.9589
+     ],
+     "peakError": -0.03748449318663649,
+     "peakShift": -0.04180000000000006,
+     "tracedPixels": 1557,
+     "judged": true,
+     "passes": false
+    },
+    "2.0": {
+     "points": 175,
+     "medianDifference": 0.02991858406453607,
+     "p90Difference": 0.05147684401360008,
+     "theoryPeak": [
+      1.47,
+      0.9985829066692675
+     ],
+     "tracedPeak": [
+      1.4892,
+      0.9845
+     ],
+     "peakError": 0.014082906669267481,
+     "peakShift": -0.019200000000000106,
+     "tracedPixels": 1729,
+     "judged": true,
+     "passes": false
+    },
+    "4.0": {
+     "points": 175,
+     "medianDifference": 0.0517831012719267,
+     "p90Difference": 0.06413234590125323,
+     "theoryPeak": [
+      1.535,
+      0.8698407498656824
+     ],
+     "tracedPeak": [
+      1.5363,
+      0.8098
+     ],
+     "peakError": 0.06004074986568242,
+     "peakShift": -0.0013000000000000789,
+     "tracedPixels": 1587,
+     "judged": true,
+     "passes": false
+    },
+    "8.0": {
+     "points": 173,
+     "medianDifference": 0.03743589352906618,
+     "p90Difference": 0.06634351188299067,
+     "theoryPeak": [
+      1.55,
+      0.6174066143201176
+     ],
+     "tracedPeak": [
+      1.5275,
+      0.5489
+     ],
+     "peakError": 0.06850661432011751,
+     "peakShift": 0.022499999999999964,
+     "tracedPixels": 1380,
+     "judged": true,
+     "passes": false
+    }
+   },
+   "figure4": {
+    "Emax": {
+     "points": 95,
+     "medianDifference": 0.00014199566093398008,
+     "p90Difference": 0.00031508466645644464,
+     "theoryPeak": [
+      1.455,
+      0.9999998754899976
+     ],
+     "tracedPeak": [
+      1.3873,
+      0.9977
+     ],
+     "peakError": 0.0022998754899975493,
+     "peakShift": 0.0677000000000001,
+     "tracedPixels": 860,
+     "judged": true,
+     "passes": true
+    },
+    "0.25": {
+     "points": 175,
+     "medianDifference": 0.00010809561589386618,
+     "p90Difference": 0.00025000611174235126,
+     "theoryPeak": [
+      0.565,
+      0.4831020307835635
+     ],
+     "tracedPeak": [
+      0.5304,
+      0.4829
+     ],
+     "peakError": 0.00020203078356351156,
+     "peakShift": 0.034599999999999964,
+     "tracedPixels": 1190,
+     "judged": true,
+     "passes": true
+    },
+    "0.5": {
+     "points": 175,
+     "medianDifference": 0.0001072072421151038,
+     "p90Difference": 0.00029522790636000713,
+     "theoryPeak": [
+      0.935,
+      0.708113222401322
+     ],
+     "tracedPeak": [
+      0.9098,
+      0.7081
+     ],
+     "peakError": 1.322240132206609e-05,
+     "peakShift": 0.0252,
+     "tracedPixels": 1521,
+     "judged": true,
+     "passes": true
+    },
+    "1.0": {
+     "points": 172,
+     "medianDifference": 0.00012721820066846634,
+     "p90Difference": 0.0003284165450037402,
+     "theoryPeak": [
+      1.3,
+      0.917946528021859
+     ],
+     "tracedPeak": [
+      1.2696,
+      0.9177
+     ],
+     "peakError": 0.0002465280218590937,
+     "peakShift": 0.030399999999999983,
+     "tracedPixels": 1493,
+     "judged": true,
+     "passes": true
+    },
+    "2.0": {
+     "points": 171,
+     "medianDifference": 0.00014688256542905176,
+     "p90Difference": 0.00031639389423754327,
+     "theoryPeak": [
+      1.48,
+      0.9987380238173644
+     ],
+     "tracedPeak": [
+      1.4324,
+      0.9977
+     ],
+     "peakError": 0.0010380238173643974,
+     "peakShift": 0.04760000000000009,
+     "tracedPixels": 1684,
+     "judged": true,
+     "passes": true
+    },
+    "4.0": {
+     "points": 173,
+     "medianDifference": 0.00011845764996029629,
+     "p90Difference": 0.0003198474634089399,
+     "theoryPeak": [
+      1.535,
+      0.8701970974848511
+     ],
+     "tracedPeak": [
+      1.5314,
+      0.8703
+     ],
+     "peakError": -0.00010290251514888382,
+     "peakShift": 0.0035999999999998256,
+     "tracedPixels": 1583,
+     "judged": true,
+     "passes": true
+    },
+    "8.0": {
+     "points": 175,
+     "medianDifference": 0.00011588503389503568,
+     "p90Difference": 0.0003086143943291874,
+     "theoryPeak": [
+      1.55,
+      0.6175156824697882
+     ],
+     "tracedPeak": [
+      1.5343,
+      0.6172
+     ],
+     "peakError": 0.00031568246978819214,
+     "peakShift": 0.015700000000000047,
+     "tracedPixels": 1460,
+     "judged": true,
+     "passes": true
+    }
+   },
+   "figure5": {
+    "Emax": {
+     "points": 167,
+     "medianDifference": 0.00014147730219327137,
+     "p90Difference": 0.0003302264628547214,
+     "theoryPeak": [
+      1.455,
+      0.9999998754899976
+     ],
+     "tracedPeak": [
+      1.3873,
+      0.9977
+     ],
+     "peakError": 0.0022998754899975493,
+     "peakShift": 0.0677000000000001,
+     "tracedPixels": 1534,
+     "judged": true,
+     "passes": true
+    },
+    "0.25": {
+     "points": 175,
+     "medianDifference": 9.875632694750225e-05,
+     "p90Difference": 0.00025741854186784875,
+     "theoryPeak": [
+      3.5,
+      0.6085534371918262
+     ],
+     "tracedPeak": [
+      3.4863,
+      0.6071
+     ],
+     "peakError": 0.0014534371918262234,
+     "peakShift": 0.013700000000000045,
+     "tracedPixels": 1145,
+     "judged": true,
+     "passes": true
+    },
+    "0.5": {
+     "points": 173,
+     "medianDifference": 0.00013258635740465152,
+     "p90Difference": 0.0002927598955758004,
+     "theoryPeak": [
+      2.295,
+      0.6847875584759111
+     ],
+     "tracedPeak": [
+      2.2304,
+      0.6848
+     ],
+     "peakError": -1.244152408885757e-05,
+     "peakShift": 0.06459999999999999,
+     "tracedPixels": 1442,
+     "judged": true,
+     "passes": true
+    },
+    "1.0": {
+     "points": 172,
+     "medianDifference": 0.0001418600126627534,
+     "p90Difference": 0.0003548426061920268,
+     "theoryPeak": [
+      1.69,
+      0.9081050139849154
+     ],
+     "tracedPeak": [
+      1.6892,
+      0.9084
+     ],
+     "peakError": -0.0002949860150845973,
+     "peakShift": 0.0007999999999999119,
+     "tracedPixels": 1498,
+     "judged": true,
+     "passes": true
+    },
+    "2.0": {
+     "points": 171,
+     "medianDifference": 0.00015577763106694453,
+     "p90Difference": 0.0003264519103969299,
+     "theoryPeak": [
+      1.585,
+      0.9990994866169396
+     ],
+     "tracedPeak": [
+      1.5333,
+      0.9977
+     ],
+     "peakError": 0.0013994866169395603,
+     "peakShift": 0.05169999999999986,
+     "tracedPixels": 1692,
+     "judged": true,
+     "passes": true
+    },
+    "4.0": {
+     "points": 175,
+     "medianDifference": 0.0001231331379974998,
+     "p90Difference": 0.0003520948698659043,
+     "theoryPeak": [
+      1.565,
+      0.8711084032916252
+     ],
+     "tracedPeak": [
+      1.5529,
+      0.8711
+     ],
+     "peakError": 8.403291625214138e-06,
+     "peakShift": 0.0121,
+     "tracedPixels": 1614,
+     "judged": true,
+     "passes": true
+    },
+    "8.0": {
+     "points": 173,
+     "medianDifference": 0.00010885849367484046,
+     "p90Difference": 0.0003224400819468232,
+     "theoryPeak": [
+      1.56,
+      0.6177944034593754
+     ],
+     "tracedPeak": [
+      1.5343,
+      0.6172
+     ],
+     "peakError": 0.0005944034593754477,
+     "peakShift": 0.025700000000000056,
+     "tracedPixels": 1410,
+     "judged": true,
+     "passes": true
+    }
+   }
+  },
+  "passes": false
+ },
+ "figure3ScalingReading": {
+  "candidateFactor": 1.1986582537134605,
+  "mediansAtCandidate": {
+   "0.25": 0.00010166912762049618,
+   "0.5": 0.00012359205569639764,
+   "1.0": 0.00014344122310783192,
+   "2.0": 0.00015486888360949358,
+   "4.0": 0.0001479894456543826,
+   "8.0": 0.00013611963739013078
+  },
+  "fittedFactor": 1.1975,
+  "fittedGrid": "1.10 to 1.30 in steps of 0.0025",
+  "mediansAtStatedScaling": {
+   "0.25": 0.04850102793448813,
+   "0.5": 0.04571851705995267,
+   "1.0": 0.02322429862460018,
+   "2.0": 0.02991858406453607,
+   "4.0": 0.0517831012719267,
+   "8.0": 0.03743589352906618
+  }
+ },
+ "allPass": false
+}
