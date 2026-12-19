@@ -128,6 +128,20 @@ target against 0.9813 and 0.9449 in theory (band 0.02); and a NewWave group of l
 in a tank long enough to keep the far wall's reflection from the focus, focuses within +0.27 percent
 of its crest and 0.0018 T_p of its time (bands 2 percent and 0.05 T_p).
 
+A pressure moving over the surface (`waveMakers.MovingPressure`) is validated against exact linear
+theory and the hydraulic limit (validation/bemGenerators/movingPressure.py, 2026-12-19). At
+P = 1e-4 rho g h the surface over the whole closed tank stands within 1.26, 0.68 and 0.66 percent,
+rms, of the exact transient at F = 0.6, 1 and 1.3, its highest crest within 0.51 percent, and the
+lee wave at F = 0.6 within 0.08 percent of its closed-form amplitude (bands 2 percent). Under a
+patch 60 h long at P = 0.1 rho g h the level is within 0.79 percent of the nonlinear closed form at
+F = 1.5 and 0.41 percent at F = 0.5; a first run at F = 0.5 failed (2.42 percent) in a tank short
+enough for its wall's reflection to reach the patch. The cross-check against Wu's (1987) forced KdV
+theory at F = 1 fails as set at P = 0.1 (period -13.5 percent, first soliton +30 percent, band 10
+percent); both departures halve at P = 0.05, and half the spacing moves the soliton by 0.8 percent.
+The shed solitons travel within 0.03 percent of the exact solitary wave's speed at their height, a
+reading chosen after the runs. The energy fails as set against the pressure's work in the soliton
+runs (0.4 to 2.0 percent against 0.1) and passes in the others (within 5.3e-4).
+
 tests/testValidationOverturning.py runs a
 solitary wave on a 1:35 slope against Grilli et al. (1997); the results are in
 `pysurf.OverturningWave`.

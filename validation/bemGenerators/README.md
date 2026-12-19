@@ -1,6 +1,6 @@
 # Generators in the Boundary Element Model
 
-Checks and validations of the boundary element model's generators (`bemSolver.BemSolver`): a pressure applied to the free surface (`applyPressure`), a bed whose nodes move (`moveBed`), and the left wall moving as a piston (`attachPiston`). The moving bed and wall enter the boundary solution as given flux, V . n at the two ends of each element, so the flux may jump at a corner of the bed; two bed nodes at one place make such a corner with no face between them. The air side of a pneumatic generator (`airNetwork`), which drives a chamber's surface pressure, is checked here against closed forms, and the linear theory of a chamber behind a lip (`chamberTheory`) against Porter (2025). The chamber itself runs in the boundary element model (`bemChamber`), checked against that theory. The piston that also absorbs is checked against linear absorption theory.
+Checks and validations of the boundary element model's generators (`bemSolver.BemSolver`): a pressure applied to the free surface (`applyPressure`), a bed whose nodes move (`moveBed`), and the left wall moving as a piston (`attachPiston`). The moving bed and wall enter the boundary solution as given flux, V . n at the two ends of each element, so the flux may jump at a corner of the bed; two bed nodes at one place make such a corner with no face between them. The air side of a pneumatic generator (`airNetwork`), which drives a chamber's surface pressure, is checked here against closed forms, and the linear theory of a chamber behind a lip (`chamberTheory`) against Porter (2025). The chamber itself runs in the boundary element model (`bemChamber`), checked against that theory. The piston that also absorbs is checked against linear absorption theory, and a pressure moving over the surface against exact linear theory, the hydraulic limit and Wu's (1987) forced KdV theory.
 
 ## Contents
 
@@ -10,6 +10,7 @@ Checks and validations of the boundary element model's generators (`bemSolver.Be
 - [Chamber theory](#chamber-theory)
 - [Chamber in the boundary element model](#chamber-in-the-boundary-element-model)
 - [The absorbing piston](#the-absorbing-piston)
+- [The moving pressure](#the-moving-pressure)
 - [Running](#running)
 
 ## Exact checks
@@ -226,6 +227,40 @@ The focused tank has to hold back the early, unfocused part of the train, which 
 - **The correction:** while it generates, the piston corrects its signal's amplitude by 0.018, 0.028 and 0.085 at kd = 0.5, 1 and 2. In the resonant tank the correction reaches 1.03 and 1.23 of the signal, since it takes in a wave as high as the one it makes.
 - **Focused group, second order:** Sharma and Dean's bound waves of the same components stand at +0.24 percent of the crest at the focus, against the model's +0.27 percent over the linear sum, and correlate 0.68 with its departure over the judged window.
 
+## The moving pressure
+
+`waveMakers.MovingPressure` is Wu's (1987) pressure patch, p = (P / 2)(1 + cos(2 pi s / L)) over |s| <= L / 2 about its center, put on still water at t = 0 and moving at U = F (g h)^(1/2) from then on; `BemSolver.applyPressure` takes it. `movingPressure.py` runs it along a flat closed tank, h = 1 m. Lengths here are over h, times over (h / g)^(1/2) and P over rho g h. No experiment with a moving surface pressure was found: Lee, Yates and Wu (1989) tow a bump on the bed. The references are computed in the script:
+
+- **Linear transient (P = 1e-4, L = 2):** exact. Each mode of the closed tank is an oscillator forced by the patch, and its Duhamel integral has a closed form, so the walls are in the reference.
+- **Lee wave (the same patch at F = 0.6):** the steady wave of tanh(k) / k = F^2 behind the patch, amplitude 3.417 P.
+- **Hydraulic limit (P = 0.1, L = 60):** the steady level under a long patch, fully nonlinear and without dispersion, F^2 (1 / D^2 - 1) / 2 + D - 1 + P = 0 for the depth D. Nonlinearity moves it 10 percent from linear theory at F = 0.5 and 34 percent at F = 1.5.
+- **Solitons (L = 2, F = 1):** Wu's forced KdV equation (his eq. 15), solved by a Fourier method that keeps his exact forced soliton within 5e-9. The theory is approximate, so this comparison is a cross-check, not a validation.
+
+### Criteria and results
+
+| Criterion, set before the runs | Reading | Verdict |
+| --- | --- | --- |
+| (A) Linear surface over the whole tank at the end within 2 percent of its largest height, rms; highest crest within 2 percent | F = 0.6: 1.26 percent, crest +0.26; F = 1: 0.68, +0.51; F = 1.3: 0.66, +0.29 | pass |
+| (B) Lee wave's amplitude within 2 percent | +0.08 percent | pass |
+| (C) Level at the long patch's center within 2 percent of the closed form's deflection | F = 1.5: -0.79 percent; F = 0.5: -2.42 in a tank of 170, -0.41 in a tank of 230 | F = 1.5 passes; F = 0.5 fails as set in the shorter tank, passes in the longer |
+| (D) At P = 0.1 the period between the first two drag maxima and the first soliton's height within 10 percent of the forced KdV solution's; both departures smaller at P = 0.05 | P = 0.1: period 47.3 against 54.7 (-13.5 percent), soliton 0.473 against 0.363 (+30 percent); P = 0.05: 99.1 against 106.2 (-6.7 percent), 0.266 against 0.232 (+15 percent) | fails as set at P = 0.1; the trend passes |
+| (E) Half the spacing moves the F = 1 crest, and the P = 0.1 period and first soliton, by under 1 percent | -0.33 percent; under 0.1 in time (0.2 percent); +0.78 percent | pass |
+| (F) Energy over still water within 1e-3 of the pressure's work in every run | linear runs within 5.3e-4, long patches within 3.1e-5; solitons -2.0e-2 (P = 0.1), -3.8e-3 (half the spacing), -4.9e-3 (P = 0.05), -4.7e-3 (P = 0.2) | linear and long-patch runs pass; the four soliton runs fail as set |
+
+**(C), F = 0.5.** The wave that leaves the patch as it starts comes back off the tank's left wall and reaches the patch's center from t = 95 on. In the tank of 170 the exact linear level there is 5.9 percent off its steady value at t = 120, and 0.0 percent with the walls out of reach. The tank of 230 starts the patch 65 from the left wall, where reflections need until t = 200; its level stays within 0.7 percent of the closed form from t = 95 on.
+
+**(D).** The departures belong mostly to the theory. Half the spacing moves the model by under 1 percent, and half the pressure halves both departures, as it should for a theory exact only as P goes to zero. The solitons are also the right waves once shed (below). Two pressures do not prove the limit, and no reference here checks the height of the shed soliton within 10 percent.
+
+**(F).** The soliton runs smooth the surface every 50 steps and carry steep waves for a long time on nodes h/5 apart. Half the spacing cuts the loss about fivefold while the first soliton grows by 0.8 percent, so the loss does not explain (D).
+
+### Readings without criteria
+
+- **Shed soliton against the exact solitary wave.** Chosen after the first soliton run. Clear of the patch and running onto still water, the first soliton should be the solitary wave of its height. Its speed over the last six frames is 1.2057 at 0.473 h high against 1.2059 exact (`waveTheory.exactSolitaryWave`), 1.2042 against 1.2045 at the coarser spacing, and 1.1232 against 1.1233 at P = 0.05: within 0.03 percent in all three.
+- **Drag.** Its mean over a cycle is 0.0206 rho g h^2 at P = 0.1 against 0.0123 in the forced KdV theory (+68 percent), and 0.00434 against 0.00326 at P = 0.05 (+33 percent). The departure halves with the pressure here too.
+- **Level behind the patch.** It stands 0.201 h below still water at P = 0.1 and 0.128 h at 0.05. Wu's theorem, a soliton height of twice that drop, gives 0.402 and 0.256 against first solitons of 0.473 and 0.266.
+- **P = 0.2.** The surface overturns under the patch at t = 10.7, 0.57 h ahead of its center and 0.55 h above still water, before any soliton leaves. The forced KdV theory, which cannot overturn, sheds solitons there every 28.
+- **Wu's printed periods** (58 at P = 0.1, 32.4 at 0.2) belong to his regularized equation (eq. 58), which gives 58.3 and 31.3 here; his eq. 15 gives 54.6 and 28.4.
+
 ## Running
 
 ```bash
@@ -236,6 +271,9 @@ python chamberTheoryChecks.py
 python chamberBem.py radiation1.5
 python absorbingPiston.py packet1
 python absorbingPiston.py plan
+python movingPressure.py linear1
+python movingPressure.py reference
+python movingPressure.py compare
 ```
 
-`check` integrates eq. 22 against figures 5a, 6a and 7a and writes `results/hammackBlock_linearCheck.json`; each case writes `results/hammackBlock_<case>_<spacing>.json`. The near-field cases take 3 to 15 minutes on the CPU at h/10, the far field 10 hours at h/4. `airNetworkChecks.py` runs the air network's five checks in about 9 seconds and writes `results/airNetwork_checks.json`. `chamberTheoryChecks.py` checks the chamber theory against Porter's table and figures in about 2 minutes and writes `results/chamberTheory_checks.json`. Each `chamberBem.py` case writes `results/chamberBem_<case>.json`; the cases take 6 minutes (radiation at Kh = 2.5) to 5.5 hours (scattering at Kh = 0.8, whose sea is longest) on one CPU core with two BLAS threads. Each `absorbingPiston.py` case writes `results/absorbingPiston_<case>.json` in 2 to 14 minutes, the half spacing in 1.1 hours and the focused group in 2.9 hours; `plan` prints every case's tank length, nodes and record.
+`check` integrates eq. 22 against figures 5a, 6a and 7a and writes `results/hammackBlock_linearCheck.json`; each case writes `results/hammackBlock_<case>_<spacing>.json`. The near-field cases take 3 to 15 minutes on the CPU at h/10, the far field 10 hours at h/4. `airNetworkChecks.py` runs the air network's five checks in about 9 seconds and writes `results/airNetwork_checks.json`. `chamberTheoryChecks.py` checks the chamber theory against Porter's table and figures in about 2 minutes and writes `results/chamberTheory_checks.json`. Each `chamberBem.py` case writes `results/chamberBem_<case>.json`; the cases take 6 minutes (radiation at Kh = 2.5) to 5.5 hours (scattering at Kh = 0.8, whose sea is longest) on one CPU core with two BLAS threads. Each `absorbingPiston.py` case writes `results/absorbingPiston_<case>.json` in 2 to 14 minutes, the half spacing in 1.1 hours and the focused group in 2.9 hours; `plan` prints every case's tank length, nodes and record. Each `movingPressure.py` case writes `results/movingPressure_<case>.json`: 9 to 26 minutes for most, 1 to 2.1 hours for `linear1fine`, `linear0.6` and `soliton0.1`, 7.2 and 7.6 hours for `soliton0.1fine` and `soliton0.05`, each with two BLAS threads. `reference` checks the forced KdV solver and the lee wave's reading and writes `results/movingPressure_reference.json`; `compare` prints the readings that take more than one run and the shed solitons' speeds.

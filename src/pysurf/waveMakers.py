@@ -23,6 +23,8 @@ The ways a wave enters an SPH simulation, and leaves it.
     BlockBedMotion      a block of the bed beside the left wall rising or falling, as Hammack's
                         (1973) tsunami generator moved, for the boundary element model's moving bed
                         (`bemSolver.BemSolver.moveBed`)
+    MovingPressure      a patch of pressure moving over the surface, Wu's (1987) shape, for the
+                        boundary element model's surface pressure (`bemSolver.BemSolver.applyPressure`)
     solitaryWaveFluid   an initial condition: fluid particles laid under a first-order solitary
                         wave already in motion, with the velocity field that carries it
     exactSolitaryWaveFluid
@@ -61,6 +63,8 @@ Perić, R. & Abdel-Maksoud, M. (2018) -- Analytical prediction of reflection coe
     absorbing layers in flow simulations of regular free-surface waves, Ocean Eng. 147, 132-147.
 Dean, R.G. & Dalrymple, R.A. (1991) -- Water Wave Mechanics for Engineers and Scientists, ch. 6
     (wave makers) and ch. 11 (solitary waves).
+Wu, T.Y. (1987) -- Generation of upstream advancing solitons by moving disturbances, J. Fluid Mech.
+    184, 75-99 (the moving pressure, his eq. 18).
 
 ----------------------------------------------------------------------
                             Validation status
@@ -132,6 +136,11 @@ percent higher than the flume's breaker indices; the README records that failure
 tests/testBemGenerators.py (see `bemSolver`'s validation status): the water it lifts against the
 volume it displaces. Its wave in that model is validated against Hammack's (1973) linear theory and
 fails as set against his measurements at the block's edge (validation/bemGenerators).
+
+`MovingPressure` is validated through the same model against exact linear theory (the surface within
+1.3 percent rms at F = 0.6 to 1.3, the lee wave within 0.1) and the nonlinear hydraulic limit (within
+0.8 percent). At the critical speed the cross-check against Wu's forced KdV theory fails as set at
+P = 0.1 rho g h, and both departures halve at P = 0.05 (validation/bemGenerators/movingPressure.py).
 
 Not validated: the flap's absorption, absorption and damping in 3D, the wave a paddle makes at kd above
 1 apart from that one incident height, and irregular second-order generation.
@@ -1694,3 +1703,79 @@ class BlockBedMotion:
         velocity[:len(top), 1] = speed
 
         return nodes, velocity
+
+class MovingPressure:
+
+    '''
+
+    A patch of pressure that appears on the surface at t = 0 and moves at a steady speed from then
+    on, Wu's (1987) eq. 18 about its center:
+
+        p(x, t) = (P / 2) (1 + cos(2 pi s / L)),    s = x - x_0 - U t,    |s| <= L / 2,
+
+    and zero outside it and before t = 0. `bemSolver.BemSolver.applyPressure` takes the object
+    itself: called with the surface's nodes and a time, it returns the pressure at each node. Moving
+    near sqrt(gh) the patch sheds solitary waves ahead of itself; slower, it trails a lee wave.
+
+    Parameters:
+    -----------
+    amplitude : float
+        P, the pressure at the patch's center, gauge; negative for suction [Pa]
+    length : float
+        L, the patch's whole length [m]
+    speed : float
+        U, positive toward +x [m/s]
+    startX : float
+        x_0, the center's place at t = 0 [m]
+
+    Raises:
+    -------
+    InvalidInputError : For a length that is not positive.
+
+    '''
+
+    def __init__(self, amplitude: float, length: float, speed: float, startX: float) -> None:
+
+        if length <= 0.0:
+            raise InvalidInputError('The patch needs a positive length.', parameterName = 'length', value = length,
+                                    validRange = '> 0')
+        self.amplitude = float(amplitude)                                      # [Pa]
+        self.length, self.startX = float(length), float(startX)                # [m]
+        self.speed = float(speed)                                              # [m/s]
+
+    def center(self, t: float) -> float:
+        '''Where the patch's center stands at time t [m].'''
+        return self.startX + self.speed * max(t, 0.0)
+
+    def pressure(self, x: np.ndarray, t: float) -> np.ndarray:
+        '''The pressure at x [m] and time t [s], gauge [Pa].'''
+        offset = np.asarray(x, dtype = float) - self.center(t)
+        inside = (np.abs(offset) < 0.5 * self.length) & (t >= 0.0)
+        return np.where(inside, 0.5 * self.amplitude * (1.0 + np.cos(2.0 * math.pi * offset / self.length)), 0.0)
+
+    def __call__(self, surface: np.ndarray, t: float) -> np.ndarray:
+        '''The pressure at the surface's nodes, shape (N, 2) [m], at time t [s]: shape (N,) [Pa].'''
+        return self.pressure(np.asarray(surface, dtype = float)[:, 0], t)
+
+    def drag(self, surface: np.ndarray, t: float) -> float:
+
+        '''
+
+        The force the water puts on the patch against +x, per unit width [N/m]: the integral of
+        p dz along the surface, positive when the water stands higher ahead of a patch that pushes
+        down. The surface is splined in arc length and summed on points a hundredth of the patch
+        apart.
+
+        '''
+
+        surface = np.asarray(surface, dtype = float)
+        near = np.flatnonzero(np.abs(surface[:, 0] - self.center(t)) < 0.5 * self.length)
+        if len(near) == 0:
+            return 0.0
+        nodes = surface[max(0, near[0] - 4):near[-1] + 5]
+        arc = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(nodes, axis = 0).T))])
+        fine = np.linspace(0.0, arc[-1], max(200, int(100.0 * arc[-1] / self.length)) + 1)
+        x, z = CubicSpline(arc, nodes[:, 0])(fine), CubicSpline(arc, nodes[:, 1])(fine)
+        pressure = self.pressure(x, t)
+
+        return float(np.sum(0.5 * (pressure[1:] + pressure[:-1]) * np.diff(z)))

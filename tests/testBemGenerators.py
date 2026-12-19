@@ -17,6 +17,9 @@ exact solution set before the runs.
     6   a piston's progressive wave stands at Biesel's H / S (a validation against closed-form linear
         theory; slow)
 
+The moving pressure (item 22c) is checked for its shape, its place and its drag on a plane slope; its
+validation runs are in validation/bemGenerators/movingPressure.py.
+
 The absorbing piston (item 22f) is checked against its law: on still water it stays at rest, a
 surface standing above still water at the face moves the face at -sqrt(g / d) times that height,
 its return pulls a displaced face back at -X_c / tau, and it refuses settings it cannot run. Its
@@ -36,7 +39,8 @@ import pytest
 from pysurf import constants
 from pysurf.bathymetry import Bathymetry
 from pysurf.bemSolver import BemConfig, BemSolver, FlowField, solveBoundary
-from pysurf.waveMakers import BlockBedMotion, smoothRamp, transferFunction
+from pysurf.errors import InvalidInputError
+from pysurf.waveMakers import BlockBedMotion, MovingPressure, smoothRamp, transferFunction
 
 g, rho = constants.gravity, constants.freshwaterDensity
 
@@ -266,6 +270,45 @@ def testAPistonsWaveStandsAtBieselsTransferFunction(kd):
     result = pistonWave(kd)
 
     assert result['height'] == pytest.approx(result['target'], rel = 0.02)
+
+#----------------------------------------------------------------------#
+# -- Moving Pressure -- #
+#----------------------------------------------------------------------#
+
+def testAMovingPressureHasWusShapeAndMovesAtItsSpeed():
+
+    '''P at the center, half of it a quarter length away, zero at the edges and beyond, and nothing before t = 0.'''
+
+    patch = MovingPressure(500.0, 2.0, 3.0, 4.0)
+    for t in (0.0, 1.5):
+        center = 4.0 + 3.0 * t
+        assert patch.center(t) == pytest.approx(center)
+        assert patch.pressure(center + np.array([0.0, 0.5, -0.5, 1.0, -1.0, 5.0]), t) == pytest.approx(
+            [500.0, 250.0, 250.0, 0.0, 0.0, 0.0], abs = 1e-9)
+    assert np.all(patch.pressure(np.linspace(0.0, 10.0, 50), -0.1) == 0.0)
+    # The mean of (1 + cos) / 2 is a half: the patch weighs P L / 2
+    x = np.linspace(0.0, 8.0, 4001)
+    assert np.sum(patch.pressure(x, 0.0)) * (x[1] - x[0]) == pytest.approx(500.0, rel = 1e-9)
+
+def testAMovingPressuresDragIsTheSlopeItPushesOn():
+
+    '''
+
+    On a plane surface of slope m the drag is m P L / 2, positive when the water stands higher ahead;
+    on still water it is zero, as it is where the patch covers no node.
+
+    '''
+
+    patch = MovingPressure(500.0, 2.0, 3.0, 4.0)
+    x = np.linspace(0.0, 10.0, 51)
+    assert patch.drag(np.column_stack([x, 1.0 + 0.1 * x]), 0.0) == pytest.approx(0.1 * 500.0, rel = 1e-4)
+    assert patch.drag(np.column_stack([x, np.ones_like(x)]), 0.0) == pytest.approx(0.0, abs = 1e-9)
+    assert patch.drag(np.column_stack([x, 1.0 + 0.1 * x]), 10.0) == 0.0
+
+def testAMovingPressureRefusesALengthThatIsNotPositive():
+
+    with pytest.raises(InvalidInputError):
+        MovingPressure(500.0, 0.0, 3.0, 4.0)
 
 #----------------------------------------------------------------------#
 # -- Absorbing Piston -- #
