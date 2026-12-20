@@ -1,0 +1,30 @@
+{
+ "case": "snake30",
+ "perDepth": 32,
+ "kd": 1.5,
+ "heightRatio": 0.05,
+ "angle": 29.999999999999996,
+ "width": 8.375,
+ "modules": 16,
+ "length": 18.6875,
+ "period": 1.7219242493676246,
+ "kx": 1.2989046633298162,
+ "ky": 0.750231081454279,
+ "stroke": 0.03128296099215663,
+ "targetAmplitude": 0.024999999999999998,
+ "waves": {
+  "oblique": 0.02517580803457859,
+  "mirror": 5.04979841901644e-06,
+  "obliqueReflected": 8.30935157058001e-05,
+  "mirrorReflected": 3.325441095677963e-06,
+  "residualRms": 0.0007935662671431949,
+  "surfaceRms": 0.017820161668759587
+ },
+ "error": 0.0070323213831438025,
+ "mirrorShare": 0.00020058138400485967,
+ "band": 0.1,
+ "fluidParticles": 4922624,
+ "steps": 27703,
+ "wallTime": 144485.38664579997,
+ "passes": true
+}

@@ -1,0 +1,28 @@
+{
+ "case": "inPhase",
+ "perDepth": 32,
+ "kd": 1.5,
+ "heightRatio": 0.05,
+ "angle": 0.0,
+ "width": 1.0,
+ "modules": 4,
+ "length": 16.40625,
+ "period": 1.7219242493676246,
+ "kx": 1.5,
+ "ky": 0.0,
+ "stroke": 0.035890935649871766,
+ "targetAmplitude": 0.025,
+ "waves": {
+  "oblique": 0.025197776550449174,
+  "obliqueReflected": 4.8328267515799676e-05,
+  "residualRms": 0.0008476316728586719,
+  "surfaceRms": 0.017837029822249217
+ },
+ "error": 0.007911062017966985,
+ "mirrorShare": 0.0,
+ "band": 0.05,
+ "fluidParticles": 513024,
+ "steps": 27698,
+ "wallTime": 15650.9330089,
+ "passes": true
+}
