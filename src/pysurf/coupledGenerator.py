@@ -6,7 +6,9 @@ A pneumatic wave generator's air and water stepped together: an air network (`ai
 plenum, valves, chambers) presses on the water of each chamber (`bemChamber`), and the water's level
 sets each chamber's air volume.
 
-    CoupledGenerator    the network and one slice of water per chamber, with the energy ledger
+    CoupledAir          the network's air over a step of the water, with the energy ledger; what
+                        `CoupledGenerator` and `particleGenerator.ParticleGenerator` share
+    CoupledGenerator    the network and one slice of water per chamber
     EnergyLedger        where the fan's work has gone
 
 ----------------------------------------------------------------------
@@ -148,10 +150,160 @@ class EnergyLedger:
             - float(np.sum(self.workOnWater))
 
 #----------------------------------------------------------------------#
+# -- The Air -- #
+#----------------------------------------------------------------------#
+
+class CoupledAir:
+
+    '''
+
+    An air network whose chambers stand over water stepped elsewhere: the air over one step with each
+    chamber's volume a given polynomial in time, and the energy ledger.
+
+    Parameters:
+    -----------
+    network : AirNetwork
+        The plenum, chambers, fans and valves, with one polytropic index
+    names : list[str]
+        The volumes over water, each with a water-plane area
+    relativeTolerance : float
+        LSODA's, for the air over each step
+
+    Raises:
+    -------
+    InvalidInputError : For no chamber, or a name that is not a volume with a water-plane area.
+
+    '''
+
+    def __init__(self, network: AirNetwork, names: list, relativeTolerance: float = 1e-9) -> None:
+
+        self.network, self.names, self.relativeTolerance = network, list(names), relativeTolerance
+        volumeNames = [volume.name for volume in network.volumes]
+        if not self.names:
+            raise InvalidInputError('A coupled generator needs at least one chamber of water.', parameterName = 'names',
+                                    value = self.names)
+        for name in self.names:
+            if name not in volumeNames or network.volumes[volumeNames.index(name)].waterPlaneArea <= 0.0:
+                raise InvalidInputError(f'{name!r} is not a volume of the network with a water-plane area.',
+                                        parameterName = 'names', value = name, validRange = str(volumeNames))
+        self._volumeOf = np.array([volumeNames.index(name) for name in self.names])
+        self._restVolumes = np.array([volume.volume for volume in network.volumes])
+        self._planeAreas = np.array([volume.waterPlaneArea for volume in network.volumes])
+        self._index = network.commonIndex()
+        self.time, self.steps, self.timeStep = 0.0, 0, 0.0
+
+    def _startAir(self, startPressures: Optional[dict]) -> None:
+        '''The air's masses and ledger at the start, some volumes at given absolute pressures [Pa].'''
+        network, volumes = self.network, self._airVolumes()
+        volumeNames = [volume.name for volume in network.volumes]
+        self.masses = network.atmosphericDensity * volumes
+        for name, pressure in (startPressures or {}).items():
+            position = volumeNames.index(name)
+            self.masses[position] *= (pressure / network.atmosphericPressure) ** (1.0 / self._index)
+        self.atmosphereMass = 0.0                                 # net, sent to the atmosphere [kg]
+        stored = float(np.sum(network.availableEnergy(self.masses, volumes)))
+        self.ledger = EnergyLedger(valveLosses = np.zeros(len(network.links)), workOnWater = np.zeros(len(self.names)),
+                                   volumeMismatch = np.zeros(len(self.names)), storedAtStart = stored, stored = stored)
+
+    def _airVolumes(self) -> np.ndarray:
+        '''Every volume's air volume now [m^3].'''
+        raise NotImplementedError
+
+    def _levels(self, volumes: np.ndarray) -> dict[str, float]:
+        '''The water levels that give the coupled chambers' air volumes, as the network takes them [m].'''
+        positions = self._volumeOf
+        levels = (self._restVolumes[positions] - volumes[positions]) / self._planeAreas[positions]
+        return dict(zip(self.names, levels))
+
+    # -- Air -- #
+    def _integrateAir(self, polynomials: list, dt: float, withMiddle: bool = True) -> tuple:
+
+        '''
+
+        The air over one step with each coupled chamber's volume following its polynomial: the state at
+        the step's middle and end (masses; mass sent to the atmosphere; impulses P dt per chamber; fan
+        work; fan Q dp; valve losses; work on the water per chamber). Without `withMiddle` the step is
+        taken whole and the state at its middle is None.
+
+        '''
+
+        network, names, positions = self.network, self.names, self._volumeOf
+        volumeCount, chamberCount, linkCount = len(network.volumes), len(names), len(network.links)
+        isFan = np.array([isinstance(link, Fan) for link in network.links], dtype = bool)
+        atmosphere = network.atmosphericPressure
+        rateCoefficients = [np.polynomial.polynomial.polyder(coefficients) for coefficients in polynomials]
+        polyval = np.polynomial.polynomial.polyval
+        t0 = self.time
+        def rates(elapsed: float, state: np.ndarray) -> np.ndarray:
+            masses, time = state[:volumeCount], t0 + elapsed
+            volumes = self._restVolumes.copy()
+            volumes[positions] = [polyval(elapsed, coefficients) for coefficients in polynomials]
+            volumeRates = np.array([polyval(elapsed, coefficients) for coefficients in rateCoefficients])
+            if np.any(volumes <= 0.0):
+                raise GeometryError('The water fills a chamber.', context = {'time': time})
+            flows, fanPowers = network.linkFlows(time, masses, self._levels(volumes))
+            massRates, toAtmosphere = network.flowBalance(flows)
+            pressures, _ = network.state(masses, volumes)
+            drops = flows * network.flowFunctionDrops(masses, volumes)
+            gauge = pressures[positions] - atmosphere
+            return np.concatenate([massRates, [toAtmosphere], gauge, [-np.sum(drops[isFan]), np.sum(fanPowers)],
+                                   np.where(isFan, 0.0, drops), gauge * volumeRates])
+        # Absolute tolerances from the network's own scales: its mass, the atmosphere's pressure and their product
+        totalMass, energyScale = float(np.sum(self.masses)), atmosphere * float(np.sum(self._restVolumes))
+        absolute = 1e-12 * np.concatenate([np.full(volumeCount + 1, totalMass), np.full(chamberCount, atmosphere * dt),
+                                           np.full(2 + linkCount + chamberCount, energyScale)])
+        state = np.concatenate([self.masses, np.zeros(3 + 2 * chamberCount + linkCount)])
+        breaks = [time - t0 for time in network.breakTimes() if t0 < time < t0 + dt]
+        edges, middle = sorted({0.0, dt, *breaks} | ({0.5 * dt} if withMiddle else set())), None
+        for start, end in zip(edges, edges[1:]):
+            solution = solve_ivp(rates, (start, end), state, method = 'LSODA', rtol = self.relativeTolerance, atol = absolute)
+            if not solution.success:
+                raise ConvergenceFailureError(f'LSODA stopped short: {solution.message}', context = {'time': t0 + start})
+            state = solution.y[:, -1]
+            if withMiddle and end == 0.5 * dt:
+                middle = state
+        return middle, state
+
+    def _book(self, end: np.ndarray, polynomials: list, dt: float) -> None:
+        '''Take the air's state at the step's end into the masses and the ledger.'''
+        volumeCount, chamberCount, linkCount = len(self.network.volumes), len(self.names), len(self.network.links)
+        self.masses = end[:volumeCount].copy()
+        ledger = self.ledger
+        self.atmosphereMass += float(end[volumeCount])
+        energies = end[volumeCount + 1 + chamberCount:]
+        ledger.fanWork += float(energies[0])
+        ledger.fanAirEnergy += float(energies[1])
+        ledger.valveLosses = ledger.valveLosses + energies[2:2 + linkCount]
+        work = energies[2 + linkCount:]
+        # The stored energy over the surfaces' own volumes against the polynomials' at the step's end
+        volumes = self._airVolumes()
+        fitted = volumes.copy()
+        fitted[self._volumeOf] = [np.polynomial.polynomial.polyval(dt, coefficients) for coefficients in polynomials]
+        energyNow = self.network.availableEnergy(self.masses, volumes)
+        mismatch = (self.network.availableEnergy(self.masses, fitted) - energyNow)[self._volumeOf]
+        ledger.workOnWater = ledger.workOnWater + work + mismatch
+        ledger.volumeMismatch = ledger.volumeMismatch + np.abs(mismatch)
+        ledger.stored = float(np.sum(energyNow))
+
+    # -- Readings -- #
+    def gaugePressures(self) -> np.ndarray:
+        '''Every volume's pressure over the atmosphere's [Pa], in the network's order.'''
+        pressures, _ = self.network.state(self.masses, self._airVolumes())
+        return pressures - self.network.atmosphericPressure
+
+    def linkFlows(self) -> np.ndarray:
+        '''Every link's mass flow now, from its inlet to its outlet [kg/s].'''
+        return self.network.linkFlows(self.time, self.masses, self._levels(self._airVolumes()))[0]
+
+    def totalMass(self) -> float:
+        '''The volumes' mass and the net mass sent to the atmosphere [kg]; constant.'''
+        return float(np.sum(self.masses)) + self.atmosphereMass
+
+#----------------------------------------------------------------------#
 # -- Coupled Generator -- #
 #----------------------------------------------------------------------#
 
-class CoupledGenerator:
+class CoupledGenerator(CoupledAir):
 
     '''
 
@@ -188,41 +340,23 @@ class CoupledGenerator:
                  couplingPasses: int = 2, largestStep: Optional[float] = None, relativeTolerance: float = 1e-9,
                  workers: int = 1) -> None:
 
-        self.network, self.names, self.slices = network, list(slices), list(slices.values())
-        self.couplingPasses, self.largestStep, self.relativeTolerance = int(couplingPasses), largestStep, relativeTolerance
-        volumeNames = [volume.name for volume in network.volumes]
-        if not self.slices or self.couplingPasses < 1:
-            raise InvalidInputError('A coupled generator needs at least one chamber of water and one pass.',
-                                    parameterName = 'slices', value = (self.names, couplingPasses))
-        self._volumeOf, self.widths = [], []
+        super().__init__(network, list(slices), relativeTolerance)
+        self.slices = list(slices.values())
+        self.couplingPasses, self.largestStep = int(couplingPasses), largestStep
+        if self.couplingPasses < 1:
+            raise InvalidInputError('A coupled generator needs at least one pass.', parameterName = 'couplingPasses',
+                                    value = couplingPasses, validRange = '>= 1')
         for name, solver in zip(self.names, self.slices):
-            if name not in volumeNames or network.volumes[volumeNames.index(name)].waterPlaneArea <= 0.0:
-                raise InvalidInputError(f'{name!r} is not a volume of the network with a water-plane area.',
-                                        parameterName = 'slices', value = name, validRange = str(volumeNames))
             if solver.hasPressure():
                 raise InvalidInputError("The network sets a chamber's pressure; its slice has one of its own.",
                                         parameterName = 'slices', value = name)
-            position = volumeNames.index(name)
-            self._volumeOf.append(position)
-            self.widths.append(network.volumes[position].waterPlaneArea / (solver.backX - solver.lipBack))
-        self._volumeOf, self.widths = np.array(self._volumeOf), np.array(self.widths)
-        self._restVolumes = np.array([volume.volume for volume in network.volumes])
-        self._planeAreas = np.array([volume.waterPlaneArea for volume in network.volumes])
-        self._index = network.commonIndex()
+        self.widths = np.array([network.volumes[position].waterPlaneArea / (solver.backX - solver.lipBack)
+                                for position, solver in zip(self._volumeOf, self.slices)])
         self.time = self.slices[0].time
         if any(solver.time != self.time for solver in self.slices):
             raise InvalidInputError("Every slice starts at the same time.", parameterName = 'slices',
                                     value = [solver.time for solver in self.slices])
-        self.steps, self.timeStep = 0, 0.0
-        volumes = self._airVolumes()
-        self.masses = network.atmosphericDensity * volumes
-        for name, pressure in (startPressures or {}).items():
-            position = volumeNames.index(name)
-            self.masses[position] *= (pressure / network.atmosphericPressure) ** (1.0 / self._index)
-        self.atmosphereMass = 0.0                                 # net, sent to the atmosphere [kg]
-        stored = float(np.sum(network.availableEnergy(self.masses, volumes)))
-        self.ledger = EnergyLedger(valveLosses = np.zeros(len(network.links)), workOnWater = np.zeros(len(self.slices)),
-                                   volumeMismatch = np.zeros(len(self.slices)), storedAtStart = stored, stored = stored)
+        self._startAir(startPressures)
         self._lastRates: Optional[np.ndarray] = None              # dV/dt at the last step's start [m^3/s]
         self.lastCorrection = 0.0                                 # the last pass's move of a chamber's level [m]
         self.lastImpulses = np.zeros(len(self.slices))            # int P dt over the last step, per chamber [Pa s]
@@ -248,60 +382,6 @@ class CoupledGenerator:
         for number, solver in enumerate(self.slices):
             volumes[self._volumeOf[number]] = self._surfaceVolume(number, solver.chamber)
         return volumes
-
-    def _levels(self, volumes: np.ndarray) -> dict[str, float]:
-        '''The water levels that give the coupled chambers' air volumes, as the network takes them [m].'''
-        positions = self._volumeOf
-        levels = (self._restVolumes[positions] - volumes[positions]) / self._planeAreas[positions]
-        return dict(zip(self.names, levels))
-
-    # -- Air -- #
-    def _integrateAir(self, polynomials: list, dt: float) -> tuple:
-
-        '''
-
-        The air over one step with each coupled chamber's volume following its polynomial: the state at
-        the step's middle and end (masses; mass sent to the atmosphere; impulses P dt per chamber; fan
-        work; fan Q dp; valve losses; work on the water per chamber).
-
-        '''
-
-        network, names, positions = self.network, self.names, self._volumeOf
-        volumeCount, chamberCount, linkCount = len(network.volumes), len(names), len(network.links)
-        isFan = np.array([isinstance(link, Fan) for link in network.links], dtype = bool)
-        atmosphere = network.atmosphericPressure
-        rateCoefficients = [np.polynomial.polynomial.polyder(coefficients) for coefficients in polynomials]
-        polyval = np.polynomial.polynomial.polyval
-        t0 = self.time
-        def rates(elapsed: float, state: np.ndarray) -> np.ndarray:
-            masses, time = state[:volumeCount], t0 + elapsed
-            volumes = self._restVolumes.copy()
-            volumes[positions] = [polyval(elapsed, coefficients) for coefficients in polynomials]
-            volumeRates = np.array([polyval(elapsed, coefficients) for coefficients in rateCoefficients])
-            if np.any(volumes <= 0.0):
-                raise GeometryError('The water fills a chamber.', context = {'time': time})
-            flows, fanPowers = network.linkFlows(time, masses, self._levels(volumes))
-            massRates, toAtmosphere = network.flowBalance(flows)
-            pressures, _ = network.state(masses, volumes)
-            drops = flows * network.flowFunctionDrops(masses, volumes)
-            gauge = pressures[positions] - atmosphere
-            return np.concatenate([massRates, [toAtmosphere], gauge, [-np.sum(drops[isFan]), np.sum(fanPowers)],
-                                   np.where(isFan, 0.0, drops), gauge * volumeRates])
-        # Absolute tolerances from the network's own scales: its mass, the atmosphere's pressure and their product
-        totalMass, energyScale = float(np.sum(self.masses)), atmosphere * float(np.sum(self._restVolumes))
-        absolute = 1e-12 * np.concatenate([np.full(volumeCount + 1, totalMass), np.full(chamberCount, atmosphere * dt),
-                                           np.full(2 + linkCount + chamberCount, energyScale)])
-        state = np.concatenate([self.masses, np.zeros(3 + 2 * chamberCount + linkCount)])
-        breaks = [time - t0 for time in network.breakTimes() if t0 < time < t0 + dt]
-        edges, middle = sorted({0.0, 0.5 * dt, dt, *breaks}), None
-        for start, end in zip(edges, edges[1:]):
-            solution = solve_ivp(rates, (start, end), state, method = 'LSODA', rtol = self.relativeTolerance, atol = absolute)
-            if not solution.success:
-                raise ConvergenceFailureError(f'LSODA stopped short: {solution.message}', context = {'time': t0 + start})
-            state = solution.y[:, -1]
-            if end == 0.5 * dt:
-                middle = state
-        return middle, state
 
     # -- Stepping -- #
     def stableTimeStep(self) -> float:
@@ -361,37 +441,7 @@ class CoupledGenerator:
         self.time, self.steps, self.timeStep = self.time + dt, self.steps + 1, dt
         return dt
 
-    def _book(self, end: np.ndarray, polynomials: list, dt: float) -> None:
-        '''Take the air's state at the step's end into the masses and the ledger.'''
-        volumeCount, chamberCount, linkCount = len(self.network.volumes), len(self.slices), len(self.network.links)
-        self.masses = end[:volumeCount].copy()
-        ledger = self.ledger
-        self.atmosphereMass += float(end[volumeCount])
-        energies = end[volumeCount + 1 + chamberCount:]
-        ledger.fanWork += float(energies[0])
-        ledger.fanAirEnergy += float(energies[1])
-        ledger.valveLosses = ledger.valveLosses + energies[2:2 + linkCount]
-        work = energies[2 + linkCount:]
-        # The stored energy over the surfaces' own volumes against the polynomials' at the step's end
-        volumes = self._airVolumes()
-        fitted = volumes.copy()
-        fitted[self._volumeOf] = [np.polynomial.polynomial.polyval(dt, coefficients) for coefficients in polynomials]
-        energyNow = self.network.availableEnergy(self.masses, volumes)
-        mismatch = (self.network.availableEnergy(self.masses, fitted) - energyNow)[self._volumeOf]
-        ledger.workOnWater = ledger.workOnWater + work + mismatch
-        ledger.volumeMismatch = ledger.volumeMismatch + np.abs(mismatch)
-        ledger.stored = float(np.sum(energyNow))
-
     # -- Readings -- #
-    def gaugePressures(self) -> np.ndarray:
-        '''Every volume's pressure over the atmosphere's [Pa], in the network's order.'''
-        pressures, _ = self.network.state(self.masses, self._airVolumes())
-        return pressures - self.network.atmosphericPressure
-
-    def linkFlows(self) -> np.ndarray:
-        '''Every link's mass flow now, from its inlet to its outlet [kg/s].'''
-        return self.network.linkFlows(self.time, self.masses, self._levels(self._airVolumes()))[0]
-
     def chamberLevels(self) -> np.ndarray:
         '''Every chamber's mean water level over still water [m].'''
         return np.array([solver.chamberLevel() for solver in self.slices])
@@ -399,7 +449,3 @@ class CoupledGenerator:
     def waterEnergies(self) -> np.ndarray:
         '''Every slice's kinetic and potential energy over still water, over its chamber's width [J].'''
         return np.array([width * sum(solver.energy()) for width, solver in zip(self.widths, self.slices)])
-
-    def totalMass(self) -> float:
-        '''The volumes' mass and the net mass sent to the atmosphere [kg]; constant.'''
-        return float(np.sum(self.masses)) + self.atmosphereMass

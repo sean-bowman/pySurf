@@ -1,6 +1,6 @@
 # References: generators in the boundary element model
 
-Sources for particle methods roadmap item 22: a pressure applied to the free surface, a moving bed, a moving wall, and a pneumatic chamber with its air network, in pySurf's boundary element model. Copies of the papers read are in `docs/papers/` (kept locally, not in the repository).
+Sources for particle methods roadmap item 22: a pressure applied to the free surface, a moving bed, a moving wall, and a pneumatic chamber with its air network, in pySurf's boundary element and particle models. Copies of the papers read are in `docs/papers/` (kept locally, not in the repository).
 
 ## A note on tsunamis: their generation and propagation in an ocean of uniform depth
 
@@ -127,3 +127,32 @@ Sources for particle methods roadmap item 22: a pressure applied to the free sur
 - **Relevance:** Searched for a working pool's chamber sizes and pressures (22g); neither article gives any.
 - **Key findings:**
   - 34 caissons in one model and 48 in a larger one; waves generally 3 to 6 ft, up to 7 ft.
+
+## Dynamical pressure boundary condition for weakly-compressible smoothed particle hydrodynamics
+
+- **URL:** <https://arxiv.org/html/2403.09485v1>; Zhang, S., Fan, Y., Wu, D., Zhang, C. & Hu, X. (2024), arXiv 2403.09485
+- **Accessed:** 2026-12-19
+- **Relevance:** The form in which a pressure on the surface enters the particle model's momentum equation (22h).
+- **Key findings:**
+  - The kernel gradient sums to about zero over a full support (their eq. 8), so the particles missing past an open boundary at a pressure p_t contribute -2 p_t sum_j V_j grad W_ij over the particles that are there (eqs. 9 and 10); the momentum equation gains 2 p_t sum_j m_j / (rho_i rho_j) grad W_ij (eq. 11).
+  - The term applies to every particle of the buffer without finding which lie on the boundary, since it vanishes in a full support.
+  - Validated on channel and pipe flows in and out of open ends (errors of about 1 to 3 percent), not on a free surface.
+
+## Hydrodynamics of onshore oscillating water column devices: a numerical study using smoothed particle hydrodynamics
+
+- **URL:** <https://pearl.plymouth.ac.uk/handle/10026.1/16527> (record; not reachable by script); Zhu, G., Graham, D., Zheng, S., Hughes, J. & Greaves, D. (2020), Ocean Engineering 218, 108226. Zhu's thesis (2023, University of Plymouth, doi 10.24382/5013): <https://pearl.plymouth.ac.uk/secam-theses/526>
+- **Accessed:** 2026-12-19 (abstracts only; the thesis PDF refuses scripted downloads)
+- **Relevance:** A single-phase particle model of a chamber behind a thin lip with its air pressure applied to the surface, compared with a published experiment: the candidate laboratory reference for the chamber in 22h.
+- **Key findings:**
+  - A pneumatic model sets the chamber's air pressure on its free surface from the flow through an orifice, and a regional ghost particle method treats a wall thinner than the kernel's support (from the abstract).
+  - Validated under regular waves against published physical and numerical data; which, the abstract does not say.
+
+## SPH chamber model towards pneumatic PTO representation for floating OWC devices
+
+- **URL:** <https://spheric2025.upc.edu/wp-content/uploads/2025/04/2025_SPHERIC_Extended_Abstract_mina_beatrice.pdf>; Mina, B., Tagliafierro, B., Martinez-Estevez, I., Malara, G., Arena, F. & Gomez-Gesteira, M. (2025), 19th International SPHERIC Workshop, Barcelona
+- **Accessed:** 2026-12-19
+- **Relevance:** A recent particle model that presses on an oscillating water column's chamber and follows its air volume from the water's mass, as 22h does.
+- **Key findings:**
+  - The air pressure P_air = (K q)^2 enters the pair sum as (P_a + P_air) / (rho_a rho_b) + (P_b + P_air) / (rho_a rho_b) on the chamber's surface particles, found by the divergence of their positions (eq. 4, as printed).
+  - The air's volume comes from the count of water particles in the chamber and not from its surface, over an interval longer than the time step (eqs. 2 and 3); the air is taken as incompressible.
+  - Against an experiment on a floating chamber (0.3 m wide, draft 0.2 m, depth 0.6 m, waves of 4 cm at 1.5 s) the chamber pressure reads about 15 percent low and noisy, with few particles in the chamber.

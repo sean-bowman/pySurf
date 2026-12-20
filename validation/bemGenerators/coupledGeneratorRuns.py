@@ -95,40 +95,53 @@ cases = {'absorption1.5': {'kind': 'absorption', 'reference': 'compressible1.5'}
 # -- Firing -- #
 #----------------------------------------------------------------------#
 
-def firingGenerator(settings: dict) -> CoupledGenerator:
+def firingNetwork(settings: dict) -> tuple[AirNetwork, list, dict]:
 
     '''
 
-    The pool's chambers on their share of the plenum and fan. The plenum's start, the fan's shutoff and
-    its free flow scale with `pressureShare`: the flows with its square root, as the valves' do.
+    The pool's chambers on their share of the plenum and fan: the network, the chambers' names and the
+    plenum's start. That start, the fan's shutoff and its free flow scale with `pressureShare`: the flow
+    with its square root, as the valves' do.
 
     '''
 
     values = {**pool, **settings}
-    depth, share, pressureShare = values['depth'], values['share'], values.get('pressureShare', 1.0)
-    spacing = values.get('spacingShare', 0.04) * depth
-    # Nothing the far wall sends back reaches the gauge at 3 h before the end, at 1.1 times the long waves' speed
-    seaLength = values.get('seaLength', 0.5 * (1.1 * math.sqrt(gravity * depth) * values['endTime'] + 3.0 * depth) + depth)
+    share, pressureShare = values['share'], values.get('pressureShare', 1.0)
     planeArea = values['width'] * (values['chamberLength'] - 0.5 * values['lipThickness'])
     programs = firingSequence(values['chambers'], values['firstFiring'], values['interval'], values['driveTime'],
                               values['rampTime'], values.get('cycles', 1), values['period'])
     volumes = [AirVolume('plenum', values['plenumVolume'] * share)]
     links = [Fan.linear(atmosphereName, 'plenum', values['fanShutoff'] * pressureShare,
                         values['fanFreeFlow'] * share * math.sqrt(pressureShare))]
-    slices = {}
+    names = []
     for j, (inlet, exhaust) in enumerate(programs):
+        names.append(f'chamber{j}')
         volumes.append(AirVolume(f'chamber{j}', planeArea * values['freeboard'], waterPlaneArea = planeArea))
         links.append(Valve('plenum', f'chamber{j}', values['inletArea'], inlet, name = f'inlet{j}'))
         links.append(Valve(f'chamber{j}', atmosphereName, values['exhaustArea'], exhaust, name = f'exhaust{j}'))
-        geometry = ChamberGeometry(depth = depth, seaLength = seaLength, chamberLength = values['chamberLength'],
-                                   lipDraft = values['lipDraft'], lipThickness = values['lipThickness'])
-        slices[f'chamber{j}'] = ChamberSolver(geometry, ChamberConfig(surfaceSpacing = spacing, bedSpacing = 2.5 * spacing))
     # A linear firing's chamber vents through pressures of a few Pa; keep the valves' linear stretch under them
     for link in links[1:]:
         link.linearBelow = min(1.0, pressureShare)
-    return CoupledGenerator(AirNetwork(volumes, links), slices,
-                            startPressures = {'plenum': pAtm + values['plenumPressure'] * pressureShare},
-                            workers = values['chambers'])
+    return AirNetwork(volumes, links), names, {'plenum': pAtm + values['plenumPressure'] * pressureShare}
+
+def firingSeaLength(settings: dict) -> float:
+    '''A sea whose far wall sends nothing back to the gauge at 3 h before the end, at 1.1 times the long waves' speed [m].'''
+    values = {**pool, **settings}
+    depth = values['depth']
+    return values.get('seaLength', 0.5 * (1.1 * math.sqrt(gravity * depth) * values['endTime'] + 3.0 * depth) + depth)
+
+def firingGenerator(settings: dict) -> CoupledGenerator:
+    '''The pool's chambers over boundary element slices.'''
+    values = {**pool, **settings}
+    spacing = values.get('spacingShare', 0.04) * values['depth']
+    network, names, startPressures = firingNetwork(settings)
+    slices = {}
+    for name in names:
+        geometry = ChamberGeometry(depth = values['depth'], seaLength = firingSeaLength(settings),
+                                   chamberLength = values['chamberLength'], lipDraft = values['lipDraft'],
+                                   lipThickness = values['lipThickness'])
+        slices[name] = ChamberSolver(geometry, ChamberConfig(surfaceSpacing = spacing, bedSpacing = 2.5 * spacing))
+    return CoupledGenerator(network, slices, startPressures = startPressures, workers = values['chambers'])
 
 def runFiring(case: str, settings: dict, surfacesFile: str = '') -> dict:
     '''A firing case: the run and its series.'''
