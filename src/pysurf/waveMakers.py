@@ -162,9 +162,8 @@ depth. Its height was calibrated to a 0.6 h crest, and the crest fails its check
 wave: 8.4 percent slow, and still growing.
 
 Not validated: the flap's absorption, absorption and damping in 3D, the wave a paddle makes at kd above
-1 apart from that one incident height, irregular second-order generation, and the towed body's
-precursors at the shallower of the two depths, and the wave of a tall body towed faster than
-sqrt(gh).
+1 apart from that one incident height, irregular second-order generation, the towed body's precursors at
+the deeper of the two depths, and the wave of a tall body towed faster than sqrt(gh).
 
 Sean Bowman [10/11/2026]
 
