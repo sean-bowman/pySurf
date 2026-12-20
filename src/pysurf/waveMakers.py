@@ -19,8 +19,9 @@ The ways a wave enters an SPH simulation, and leaves it.
                         or as a flap hinged at the bed, placed at every step from the host or on
                         the GPU; it can take in the waves that come back to it (`absorbing`)
     TowedBody           a rigid body of boundary particles towed along the channel (`TowMotion`),
-                        such as the circular-arc bump `arcBodyPoints` lays on the bed, placed at
-                        every step from the host or on the GPU
+                        such as the circular-arc bump `arcBodyPoints` lays on the bed, or lifted as a
+                        block of the bed (`BlockBedMotion`), placed at every step from the host or on
+                        the GPU
     PaddleModules       a piston split across a 3D channel's offshore wall into modules with signals
                         of their own, each a towed body; `snakeMotions` phases them as a snake and
                         `snakeAmplitude` gives the oblique wave linear theory expects of it
@@ -28,7 +29,7 @@ The ways a wave enters an SPH simulation, and leaves it.
                         so the waves that reach it do not come back
     BlockBedMotion      a block of the bed beside the left wall rising or falling, as Hammack's
                         (1973) tsunami generator moved, for the boundary element model's moving bed
-                        (`bemSolver.BemSolver.moveBed`)
+                        (`bemSolver.BemSolver.moveBed`) or a `TowedBody` of particles
     MovingPressure      a patch of pressure moving over the surface, Wu's (1987) shape, for the
                         boundary element model's surface pressure (`bemSolver.BemSolver.applyPressure`)
     solitaryWaveFluid   an initial condition: fluid particles laid under a first-order solitary
@@ -170,6 +171,16 @@ ends a 45 h tow with water worth about a fifth of its volume inside it, at 16 an
 depth. Its height was calibrated to a 0.6 h crest, and the crest fails its check against a free solitary
 wave: 8.4 percent slow, and still growing.
 
+A block of the bed lifted as a `TowedBody` passes its validation as set against Hammack's (1973)
+tsunami generator (validation/particleGenerators/risingBed.py, 2026-12-20). At 64 particles per depth the
+leading wave's peak over the block at the end wall stands 4.6 percent above his measured for the
+impulsive motion and 2.4 percent above for the transitional (band 10). At the block's edge the check is a
+cross-check: the peaks stand within 0.2 and 1.1 percent of the boundary element model's (band 5), and
+both models miss Hammack's measured there, the particles by -12.6 and +11.2 percent. From 32 to 64
+particles per depth the peaks move by 1.1 percent or less, and at most one particle of water enters the
+block. Both runs bring the block's speed up over 0.4 sqrt(h/g) (`rampTime`). tests/testTowedBody.py checks
+the ramped motion against the plain one half a ramp late, and the lifted block on the host and the device.
+
 `BlockBedMotion` is checked through the boundary element model's moving bed in
 tests/testBemGenerators.py (see `bemSolver`'s validation status): the water it lifts against the
 volume it displaces. Its wave in that model is validated against Hammack's (1973) linear theory and
@@ -182,7 +193,8 @@ P = 0.1 rho g h, and both departures halve at P = 0.05 (validation/bemGenerators
 
 Not validated: the flap's absorption, absorption and damping in 3D, the wave a paddle makes at kd above
 1 apart from that one incident height, irregular second-order generation, the towed body's precursors at
-the deeper of the two depths, and the wave of a tall body towed faster than sqrt(gh).
+the deeper of the two depths, the wave of a tall body towed faster than sqrt(gh), and in the particle
+model a block that falls, one that moves on the half-sine history, and one lifted in 3D.
 
 Sean Bowman [10/11/2026]
 
@@ -1374,15 +1386,15 @@ class TowedBody:
 
     '''
 
-    A rigid body of boundary particles towed along the channel, as a dynamic boundary (Crespo et
-    al. 2007): its particles take part in the density sum and carry the wall pressure the solver
-    gives every boundary particle, and each step places them at their rest places moved by the tow,
-    with the tow's velocity. They are placed from rest, never stepped from their last places, so the
-    body cannot drift from its path. A solver drives the body through `WcsphSolver.attachBody`: from
+    A rigid body of boundary particles towed along the channel, or lifted as a block rising in the bed
+    (`axis`, `BlockBedMotion`), as a dynamic boundary (Crespo et al. 2007): its particles take part in
+    the density sum and carry the wall pressure the solver gives every boundary particle, and each step
+    places them at their rest places moved by the tow, with the tow's velocity. They are placed from
+    rest, never stepped from their last places, so the body cannot drift from its path. A solver drives the body through `WcsphSolver.attachBody`: from
     the host, or on the GPU by a device kernel (`sphGpu.placeBodies`), so the state stays on the
     device.
 
-    The body moves along the channel only. The extrapolated wall pressure the breaking runs use
+    The body moves along one axis. The extrapolated wall pressure the breaking runs use
     (`sphSolver.extrapolatedWallPressure`, Adami et al. 2012, eq. 27) leaves out the wall's own
     acceleration, so while the tow ramps up the body's pressure is short by rho a . r; at steady
     speed the term is zero. Nothing guards the body against fluid driven through its particles, and a
@@ -1396,17 +1408,19 @@ class TowedBody:
     indices : np.ndarray
         The body's boundary particles, shape (M,)
     motion : object
-        The tow: displacement(t) [m] and velocity(t) [m/s] along the channel, such as `TowMotion`
+        The tow: displacement(t) [m] and velocity(t) [m/s] along `axis`, such as `TowMotion`
     time : float
         The time to place the body at [s]
+    axis : int
+        0 along the channel; the last axis, 1 in 2D and 2 in 3D, is the vertical
 
     Raises:
     -------
-    InvalidInputError : If an index is out of range or names a fluid particle.
+    InvalidInputError : If an index is out of range or names a fluid particle, or the particles have no such axis.
 
     '''
 
-    def __init__(self, particles: ParticleSystem, indices: np.ndarray, motion, time: float = 0.0) -> None:
+    def __init__(self, particles: ParticleSystem, indices: np.ndarray, motion, time: float = 0.0, axis: int = 0) -> None:
 
         indices = np.asarray(indices, dtype = int)
         if indices.size == 0 or indices.min() < 0 or indices.max() >= particles.positions.shape[0]:
@@ -1415,16 +1429,19 @@ class TowedBody:
         if np.any(particles.isFluid[indices]):
             raise InvalidInputError('A towed body is made of boundary particles, not fluid.', parameterName = 'indices',
                                     value = int(np.count_nonzero(particles.isFluid[indices])), validRange = 'boundary particles')
-        self.indices, self.motion = indices, motion
+        if not 0 <= axis < particles.positions.shape[1]:
+            raise InvalidInputError('A body moves along one of the particles\' axes.', parameterName = 'axis', value = axis,
+                                    validRange = f'0 to {particles.positions.shape[1] - 1}')
+        self.indices, self.motion, self.axis = indices, motion, int(axis)
         # The rest places are where the particles stand when the tow's displacement is zero
         self.restPositions = particles.positions[indices].copy()
-        self.restPositions[:, 0] -= float(motion.displacement(time))
+        self.restPositions[:, self.axis] -= float(motion.displacement(time))
         self.time = float(time)
         self.place(particles, time)
 
     def state(self, time: float) -> tuple[float, float]:
 
-        '''The tow's displacement [m] and speed [m/s] along the channel at `time`.'''
+        '''The tow's displacement [m] and speed [m/s] along the body's axis at `time`.'''
 
         return float(self.motion.displacement(time)), float(self.motion.velocity(time))
 
@@ -1434,9 +1451,9 @@ class TowedBody:
 
         shift, speed = self.state(time)
         positions = self.restPositions.copy()
-        positions[:, 0] += shift
+        positions[:, self.axis] += shift
         velocities = np.zeros_like(positions)
-        velocities[:, 0] = speed
+        velocities[:, self.axis] = speed
         particles.positions[self.indices] = positions
         particles.velocities[self.indices] = velocities
         self.time = float(time)
@@ -1974,6 +1991,12 @@ class BlockBedMotion:
     t_c is his characteristic time: where the exponential motion has covered two thirds of zeta_0,
     and the whole length of the half-sine one.
 
+    The exponential motion starts at its full speed. Water as compressible as the particle model's takes
+    that as a blow of rho c v, so `rampTime` can bring the speed up linearly over a first stretch: the
+    motion runs on s(t) = t^2 / (2 rampTime) up to t = rampTime and on t - rampTime / 2 after it, the same
+    motion half a ramp late. A ramp of 4 h / c, the period of the depth's lowest sound mode, leaves that
+    mode at rest.
+
     `bemSolver.BemSolver.moveBed` calls it with the bed's nodes at rest and a time; it returns the
     bed's nodes and velocities then. The block's top stands zeta above its rest and moves at
     zeta'; once it stands out of the bed, its edge is a vertical face from the top's corner to the
@@ -1991,14 +2014,18 @@ class BlockBedMotion:
         t_c [s]
     history : str
         'exponential' or 'halfSine'
+    rampTime : float
+        The stretch over which the speed comes up [s]; zero for none
 
     Raises:
     -------
-    InvalidInputError : For a width or characteristic time that is not positive, or another history.
+    InvalidInputError : For a width or characteristic time that is not positive, a negative ramp, or
+        another history.
 
     '''
 
-    def __init__(self, halfWidth: float, rise: float, characteristicTime: float, history: str = 'exponential') -> None:
+    def __init__(self, halfWidth: float, rise: float, characteristicTime: float, history: str = 'exponential',
+                 rampTime: float = 0.0) -> None:
 
         if halfWidth <= 0.0:
             raise InvalidInputError("The block's width must be positive.", parameterName = 'halfWidth', value = halfWidth,
@@ -2009,27 +2036,42 @@ class BlockBedMotion:
         if history not in ('exponential', 'halfSine'):
             raise InvalidInputError('The block moves on an exponential or a half-sine history.', parameterName = 'history',
                                     value = history, validRange = "'exponential' or 'halfSine'")
+        if rampTime < 0.0:
+            raise InvalidInputError('The ramp cannot be negative.', parameterName = 'rampTime', value = rampTime, validRange = '>= 0')
         self.halfWidth, self.rise = float(halfWidth), float(rise)             # [m]
+        self.rampTime = float(rampTime)                                       # [s]
         self.characteristicTime, self.history = float(characteristicTime), history  # [s]
+
+    def _ramped(self, t: float) -> tuple[float, float]:
+        '''s(t), the time the ramped motion runs on [s], and its rate.'''
+        if self.rampTime == 0.0 or t <= 0.0:
+            return t, 1.0
+        if t < self.rampTime:
+            return 0.5 * t**2 / self.rampTime, t / self.rampTime
+        return t - 0.5 * self.rampTime, 1.0
 
     def displacement(self, t: float) -> float:
         '''zeta(t), the block's rise above its rest [m]; zero before the motion starts at t = 0.'''
         if t <= 0.0:
             return 0.0
+        t, _ = self._ramped(t)
         if self.history == 'exponential':
             return self.rise * -math.expm1(-1.11 * t / self.characteristicTime)
         return self.rise * (0.5 * (1.0 - math.cos(math.pi * min(t, self.characteristicTime) / self.characteristicTime)))
 
     def velocity(self, t: float) -> float:
-        '''zeta'(t) [m/s]; the exponential history starts at its full speed, as Hammack's eq. 18 does.'''
+        '''zeta'(t) [m/s]; the exponential history starts at its full speed, as Hammack's eq. 18 does, unless ramped.'''
         if t < 0.0:
             return 0.0
+        if self.rampTime > 0.0 and t == 0.0:
+            return 0.0
+        t, rate = self._ramped(t)
         alpha = 1.11 / self.characteristicTime
         if self.history == 'exponential':
-            return self.rise * alpha * math.exp(-alpha * t)
+            return rate * self.rise * alpha * math.exp(-alpha * t)
         if t >= self.characteristicTime:
             return 0.0
-        return self.rise * 0.5 * math.pi / self.characteristicTime * math.sin(math.pi * t / self.characteristicTime)
+        return rate * self.rise * 0.5 * math.pi / self.characteristicTime * math.sin(math.pi * t / self.characteristicTime)
 
     def displacedArea(self, t: float) -> float:
         '''The water the block has pushed up at time t, per unit width: b zeta(t) [m^2].'''

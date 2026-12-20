@@ -1498,21 +1498,23 @@ def placePaddle(positions: wp.array(dtype = wp.vec3d), velocities: wp.array(dtyp
 @wp.kernel
 def placeBodies(positions: wp.array(dtype = wp.vec3d), velocities: wp.array(dtype = wp.vec3d),
                 indices: wp.array(dtype = wp.int32), rest: wp.array(dtype = wp.vec3d), owner: wp.array(dtype = wp.int32),
-                shifts: wp.array(dtype = wp.float64), speeds: wp.array(dtype = wp.float64)):
+                shifts: wp.array(dtype = wp.float64), speeds: wp.array(dtype = wp.float64), axes: wp.array(dtype = wp.int32)):
 
     '''
 
     `waveMakers.TowedBody.place` for every body at once: each body particle at its rest place moved
-    its body's shift along the channel, with its body's speed along it.
+    its body's shift along its body's axis, with its body's speed along it.
 
     '''
 
     k = wp.tid()
     b = owner[k]
     x = rest[k]
-    x[0] = x[0] + shifts[b]
+    v = wp.vec3d(wp.float64(0.0), wp.float64(0.0), wp.float64(0.0))
+    x[axes[b]] = x[axes[b]] + shifts[b]
+    v[axes[b]] = speeds[b]
     positions[indices[k]] = x
-    velocities[indices[k]] = wp.vec3d(speeds[b], wp.float64(0.0), wp.float64(0.0))
+    velocities[indices[k]] = v
 
 @wp.kernel
 def dampHorizontal(positions: wp.array(dtype = wp.vec3d), velocities: wp.array(dtype = wp.vec3d),
@@ -2542,25 +2544,27 @@ class PairSums:
 
         '''
 
-        The towed bodies `moveBodies` places (`waveMakers.TowedBody`), as (indices, restPositions) for
-        each, shapes (M,) and (M, dim) [m]; an empty list for none.
+        The bodies `moveBodies` places (`waveMakers.TowedBody`), as (indices, restPositions, axis) for
+        each, shapes (M,) and (M, dim) [m] and the axis it moves along; an empty list for none.
 
         '''
 
         if not bodies:
             self._bodies = None
             return
-        indices = np.concatenate([np.asarray(index, dtype = np.int32) for index, _ in bodies])
-        rest = np.concatenate([np.asarray(places, dtype = float) for _, places in bodies])
-        owner = np.concatenate([np.full(len(index), number, dtype = np.int32) for number, (index, _) in enumerate(bodies)])
+        indices = np.concatenate([np.asarray(index, dtype = np.int32) for index, _, _ in bodies])
+        rest = np.concatenate([np.asarray(places, dtype = float) for _, places, _ in bodies])
+        owner = np.concatenate([np.full(len(index), number, dtype = np.int32) for number, (index, _, _) in enumerate(bodies)])
         self._bodies = {'indices': wp.array(indices, dtype = wp.int32, device = self.device),
                         'rest': wp.array(padded(rest), dtype = wp.vec3d, device = self.device),
                         'owner': wp.array(owner, dtype = wp.int32, device = self.device),
+                        'axes': wp.array(np.array([axis for _, _, axis in bodies], dtype = np.int32), dtype = wp.int32,
+                                         device = self.device),
                         'count': int(indices.size), 'bodies': len(bodies)}
 
     def moveBodies(self, states: list) -> None:
 
-        '''Place the bodies `setBodies` gave, each at (shift [m], speed [m/s]) along the channel.'''
+        '''Place the bodies `setBodies` gave, each at (shift [m], speed [m/s]) along its axis.'''
 
         bodies, d = self._bodies, self._device
         if bodies is None or not bodies['count']:
@@ -2568,7 +2572,8 @@ class PairSums:
         shifts = wp.array(np.array([shift for shift, _ in states], dtype = np.float64), dtype = wp.float64, device = self.device)
         speeds = wp.array(np.array([speed for _, speed in states], dtype = np.float64), dtype = wp.float64, device = self.device)
         wp.launch(placeBodies, dim = bodies['count'], inputs = [d['positions'], d['velocities64'], bodies['indices'],
-                                                               bodies['rest'], bodies['owner'], shifts, speeds],
+                                                               bodies['rest'], bodies['owner'], shifts, speeds,
+                                                               bodies['axes']],
                   device = self.device)
 
     def movePaddle(self, wall: dict) -> None:

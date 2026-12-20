@@ -14,6 +14,9 @@ on the device; the device places them as the host does over a run, through the s
 `attachBody`. Under a pressure on the surface (`attachSurfacePressure`) the body keeps its path, the
 device moves the water as the host does, and an even pressure moves it as none does.
 
+Lifted along the vertical (`axis`) by `BlockBedMotion`, a block of the bed follows its motion on the host and
+the device, and the water over it rises with it. A ramped start is the same motion half a ramp late.
+
 Sean Bowman [12/11/2026]
 
 '''
@@ -30,7 +33,7 @@ from pysurf.sphBoundaries import BedBoundary
 from pysurf.sphParticles import ParticleSystem, latticePoints
 from pysurf.sphSolver import SimulationConfig, WcsphSolver
 from pysurf.surfacePressure import PrescribedPressure
-from pysurf.waveMakers import TowedBody, TowMotion, arcBodyPoints, arcSurface
+from pysurf.waveMakers import BlockBedMotion, TowedBody, TowMotion, arcBodyPoints, arcSurface
 
 try:
     import warp as wp
@@ -198,3 +201,50 @@ def testABodyTowsUnderASurfacePressure():
     assert np.max(np.abs(runs['device'] - runs['host'])) < 1e-5
     assert np.max(np.abs(runs['even'] - runs['none'])) < 0.05 * spacing
     assert np.max(np.abs(runs['device'] - runs['none'])) > 0.2 * spacing
+
+def testARampedBlockRunsHalfARampLate():
+
+    for history in ('exponential', 'halfSine'):
+        plain, ramped = BlockBedMotion(1.0, 0.2, 0.3, history), BlockBedMotion(1.0, 0.2, 0.3, history, rampTime = 0.1)
+        assert ramped.displacement(0.0) == 0.0 and ramped.velocity(0.0) == 0.0
+        for t in (0.1, 0.15, 0.28, 1.0):
+            assert ramped.displacement(t) == pytest.approx(plain.displacement(t - 0.05), rel = 1e-14)
+            assert ramped.velocity(t) == pytest.approx(plain.velocity(t - 0.05), rel = 1e-14)
+        # The velocity is the displacement's rate, over the ramp and past it
+        for t in (0.02, 0.05, 0.09, 0.2):
+            rate = (ramped.displacement(t + 1e-6) - ramped.displacement(t - 1e-6)) / 2e-6
+            assert ramped.velocity(t) == pytest.approx(rate, rel = 1e-6)
+    with pytest.raises(InvalidInputError):
+        BlockBedMotion(1.0, 0.2, 0.3, rampTime = -0.1)
+
+@needsCuda
+def testABlockLiftsTheWaterOverIt():
+
+    runs, edge, rise = {}, 1.0, 0.05
+    for backend in ('gpu', 'numpy'):
+        bed = Bathymetry([0.0, length], [0.0, 0.0], stillWaterLevel = depth)
+        boundary = BedBoundary(bed, spacing, nLayers = 3, wallTop = 0.9, endWallTop = 0.9)
+        walls = boundary.positions()
+        walls = walls[~((walls[:, 0] > 0.0) & (walls[:, 0] < edge) & (walls[:, 1] < 0.0))]
+        # Two layers deeper than the bed, the most it rises
+        block = latticePoints([0.0, -5.0 * spacing], [edge, 0.0], spacing)
+        fluid = latticePoints([0.0, 0.0], [length, depth], spacing)
+        particles = ParticleSystem.assemble(fluid, np.vstack([walls, block]), spacing, constants.freshwaterDensity)
+        indices = len(fluid) + len(walls) + np.arange(len(block))
+        motion = BlockBedMotion(edge, rise, 0.1, rampTime = 0.09)
+        solver = solverFor(boundary, particles, backend)
+        solver.attachBody(TowedBody(particles, indices, motion, axis = 1))
+        solver.advance(0.15)
+        lifted = float(motion.displacement(solver.time))
+        assert particles.positions[indices] == pytest.approx(block + np.array([0.0, lifted]), abs = 1e-12)
+        assert particles.velocities[indices] == pytest.approx(np.tile([0.0, motion.velocity(solver.time)], (len(block), 1)), abs = 1e-12)
+        runs[backend] = particles.positions[particles.isFluid].copy()
+
+    assert np.max(np.abs(runs['gpu'] - runs['numpy'])) < 1e-5
+    # The top row by the end wall, a depth from the edge, has risen with the block, and none of the water is inside it
+    top = (fluid[:, 1] > depth - spacing) & (fluid[:, 0] < 0.3)
+    assert np.mean(runs['gpu'][top, 1] - fluid[top, 1]) == pytest.approx(lifted, abs = 0.25 * lifted)
+    over = runs['gpu'][:, 0] < edge - spacing
+    assert np.min(runs['gpu'][over, 1]) > lifted - 0.5 * spacing
+    with pytest.raises(InvalidInputError):
+        TowedBody(particles, indices, motion, axis = 2)

@@ -2442,7 +2442,7 @@ class WcsphSolver:
         gpu.setDamping(self._damping)
         if paddle is not None:
             gpu.setPaddle(paddle.indices, paddle.restPositions, paddle.turning, (paddle.hingeX, paddle.hingeZ))
-        gpu.setBodies([(body.indices, body.restPositions) for body in bodies])
+        gpu.setBodies([(body.indices, body.restPositions, body.axis) for body in bodies])
         if len(self._stretches):
             gpu.setStretches(self._stretches, self._stretchUnit(p))
         interval = config.densityFilterInterval
@@ -2498,9 +2498,9 @@ class WcsphSolver:
 
         '''
 
-        Tow a body of boundary particles along the channel (`waveMakers.TowedBody`): every step, from
-        the host or on the device, places it where its tow puts it at the step's end, before the
-        boundary is enforced. Bodies add to any attached before. Attach after `initialize` or
+        Tow a body of boundary particles along the channel, or lift it (`waveMakers.TowedBody`): every
+        step, from the host or on the device, places it where its tow puts it at the step's end, before
+        the boundary is enforced. Bodies add to any attached before. Attach after `initialize` or
         `restore`; a checkpoint does not hold them, and a body's place depends only on the time, so
         attach them again after a restore.
 
