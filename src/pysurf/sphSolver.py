@@ -1661,7 +1661,7 @@ class WcsphSolver:
 
     Boundary particles take part in density and pressure but are never integrated; a wave maker
     may move them between steps by writing their positions and velocities directly, and a paddle
-    attached with `attachPaddle` is placed within each step.
+    attached with `attachPaddle` and bodies attached with `attachBody` are placed within each step.
 
     Parameters:
     -----------
@@ -1680,6 +1680,7 @@ class WcsphSolver:
         self._kernel = kernel or createKernel(config.kernelType, config.dimensions)
         self._boundary = boundary
         self._paddle = None                                            # a `waveMakers.Paddle` driving the offshore wall
+        self._bodies: list = []                                        # `waveMakers.TowedBody`s
         self._damping: list = []                                       # `waveMakers.DampingZone`s
 
         self._particles: ParticleSystem | None = None
@@ -2307,6 +2308,9 @@ class WcsphSolver:
 
         if paddle is not None and paddle.time != self._time:
             paddle.place(p, self._time)
+        for body in self._bodies:
+            if body.time != self._time:
+                body.place(p, self._time)
         self._updatePairs()
         if config.densityFilterInterval and self._step > 0 and self._step % config.densityFilterInterval == 0:
             startEnergy = self.elasticEnergy if energy is not None else 0.0
@@ -2327,6 +2331,8 @@ class WcsphSolver:
             zone.damp(p, self._dt)
         if paddle is not None:
             paddle.place(p, self._time + self._dt)
+        for body in self._bodies:
+            body.place(p, self._time + self._dt)
         if self._boundary is not None:
             startEnergy = self._fluidEnergy() if energy is not None else 0.0
             self._boundary.enforce(p)
@@ -2347,7 +2353,8 @@ class WcsphSolver:
         On the GPU backend, with a boundary the device can enforce (`sphGpu.PairSums.canEnforce`),
         every step runs on the device: the state goes up once, the steps run there, and the state
         comes back once, so the particle arrays hold the state at `untilTime` and nothing between.
-        A paddle (`attachPaddle`) moves on the device at every step. Anything else that changes the
+        A paddle (`attachPaddle`) and towed bodies (`attachBody`) move on the device at every step.
+        Anything else that changes the
         particles between steps (a wall moved from the host, particles added) needs `step`; a
         piston (`BedBoundary.movePiston`) holds its position and speed through the call. Otherwise
         this is `step` in a loop.
@@ -2375,14 +2382,18 @@ class WcsphSolver:
         gpu.setPhysics(config.referenceDensity, self._speedOfSound, config.alphaViscosity,
                        config.boundaryViscosityFactor, np.asarray(config.gravity, dtype = float), config.xsphEpsilon,
                        config.densityFloor * config.referenceDensity)
-        paddle = self._paddle
+        paddle, bodies = self._paddle, self._bodies
         if paddle is not None and paddle.time != self._time:
             paddle.place(p, self._time)
+        for body in bodies:
+            if body.time != self._time:
+                body.place(p, self._time)
         gpu.push(p)
         gpu.setBoundary(self._boundary, p)
         gpu.setDamping(self._damping)
         if paddle is not None:
             gpu.setPaddle(paddle.indices, paddle.restPositions, paddle.turning, (paddle.hingeX, paddle.hingeZ))
+        gpu.setBodies([(body.indices, body.restPositions) for body in bodies])
         interval = config.densityFilterInterval
         while self._time < untilTime and (lastStep is None or self._step < lastStep):
             maxSpeed, maxAcceleration = gpu.residentRates(bool(interval) and self._step > 0 and self._step % interval == 0)
@@ -2391,7 +2402,8 @@ class WcsphSolver:
             if paddle is not None and paddle.absorbing:
                 paddle.absorb(self._time, self._dt, gpu.columnMass(paddle.wallState(self._time), paddle.knotSpacing,
                                                                   paddle.massUnit, paddle.columnBits))
-            gpu.residentIntegrate(self._dt, paddle.wallState(self._time + self._dt) if paddle is not None else None)
+            gpu.residentIntegrate(self._dt, paddle.wallState(self._time + self._dt) if paddle is not None else None,
+                                  [body.state(self._time + self._dt) for body in bodies])
             self._time += self._dt
             self._step += 1
         if self._energy is not None:
@@ -2400,6 +2412,8 @@ class WcsphSolver:
         gpu.pull(p)
         if paddle is not None:
             paddle.markPlaced(self._time)
+        for body in bodies:
+            body.markPlaced(self._time)
 
         return self.currentState
 
@@ -2425,6 +2439,26 @@ class WcsphSolver:
             raise ValueError("The paddle drives another boundary than the solver's.")
         self._paddle = paddle
 
+    def attachBody(self, body) -> None:
+
+        '''
+
+        Tow a body of boundary particles along the channel (`waveMakers.TowedBody`): every step, from
+        the host or on the device, places it where its tow puts it at the step's end, before the
+        boundary is enforced. Bodies add to any attached before. Attach after `initialize` or
+        `restore`; a checkpoint does not hold them, and a body's place depends only on the time, so
+        attach them again after a restore.
+
+        Raises:
+        -------
+        ValueError : If one of the body's particles is fluid in the solver's particles.
+
+        '''
+
+        if self._particles is not None and np.any(self._particles.isFluid[body.indices]):
+            raise ValueError("The body's particles must be boundary particles of the solver's.")
+        self._bodies.append(body)
+
     def attachDamping(self, *zones) -> None:
 
         '''
@@ -2435,12 +2469,15 @@ class WcsphSolver:
 
         Raises:
         -------
-        ValueError : With the energy budget on, which does not hold what the zones take out.
+        ValueError : With the energy budget on, which does not hold what the zones take out; or for a
+            zone across the channel (axis 1) in 2D, where that axis is the vertical.
 
         '''
 
         if zones and self._energy is not None:
             raise ValueError("The energy budget does not hold a damping zone's loss; stop it first.")
+        if any(getattr(zone, 'axis', 0) >= self._config.dimensions - 1 for zone in zones):
+            raise ValueError('A damping zone across the channel needs a 3D solver.')
         self._damping = list(zones)
 
     def refine(self, mask: np.ndarray, lengthRatio: float = 1.0) -> int:
