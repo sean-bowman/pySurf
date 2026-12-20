@@ -65,8 +65,9 @@ largest flow below the curve's lowest pressure. Its air power is Q dp.
 
 `AirNetwork.run` integrates the masses with SciPy's LSODA, which switches to a stiff method when a
 valve's flow near zero difference calls for one. It restarts at every ramp's start and end, so no
-step crosses a kink in an opening. Coupled to the boundary element model, a chamber's water level
-comes from the model's surface instead of a prescribed one, through `waterLevels`.
+step crosses a kink in an opening. `coupledGenerator` integrates the same masses step by step with the
+boundary element model's water under each chamber, and uses `availableEnergy` and `flowFunctionDrops`
+for its energy balance.
 
 Validation status (2026-12-18): the network is checked against closed forms and quadratures of its
 own equations (validation/bemGenerators/airNetworkChecks.py, tests/testAirNetwork.py); all five
@@ -661,7 +662,10 @@ class AirNetwork:
     def massRates(self, time: float, masses: np.ndarray, waterLevels: Optional[dict[str, float]] = None
                   ) -> tuple[np.ndarray, float]:
         '''Each volume's rate of mass gain [kg/s], and the net rate of mass sent to the atmosphere [kg/s].'''
-        flows, _ = self.linkFlows(time, masses, waterLevels)
+        return self.flowBalance(self.linkFlows(time, masses, waterLevels)[0])
+
+    def flowBalance(self, flows: np.ndarray) -> tuple[np.ndarray, float]:
+        '''Each volume's rate of mass gain [kg/s] and the net rate sent to the atmosphere [kg/s], from the links' flows.'''
         rates, toAtmosphere = np.zeros(len(self.volumes)), 0.0
         for flow, (inlet, outlet) in zip(flows, self._ends):
             if inlet >= 0:
@@ -673,6 +677,62 @@ class AirNetwork:
             else:
                 toAtmosphere += flow
         return rates, toAtmosphere
+
+    # -- Available Energy -- #
+    def commonIndex(self) -> float:
+
+        '''
+
+        The one polytropic index n of a network whose volumes all start on the atmosphere's p / rho^n,
+        which the available energy needs.
+
+        Raises:
+        -------
+        InvalidInputError : For volumes of different indices, or one that starts off the atmosphere's
+            p / rho^n.
+
+        '''
+
+        index = float(self._polytropicIndex[0])
+        if np.any(self._polytropicIndex != index):
+            raise InvalidInputError('The available energy needs one polytropic index for every volume.',
+                                    parameterName = 'polytropicIndex', value = self._polytropicIndex.tolist())
+        onLaw = self.atmosphericPressure * (self._referenceDensity / self.atmosphericDensity) ** index
+        if np.any(np.abs(self._referencePressure / onLaw - 1.0) > 1e-9):
+            raise InvalidInputError("The available energy needs every volume to start on the atmosphere's p / rho^n.",
+                                    parameterName = 'volumes', value = self._referencePressure.tolist())
+        return index
+
+    def availableEnergy(self, masses: np.ndarray, airVolumes: np.ndarray) -> np.ndarray:
+
+        '''
+
+        The work each volume's air can do on its way to the atmosphere's density along p / rho^n, m e
+        with e = int (p - p_a) / rho^2 d rho from rho_a [J]. See `commonIndex` for what it needs.
+
+        '''
+
+        index, ratios = self.commonIndex(), np.asarray(masses, dtype = float) / airVolumes / self.atmosphericDensity
+        logRatio = np.log(ratios)
+        compression = logRatio if index == 1.0 else np.expm1((index - 1.0) * logRatio) / (index - 1.0)
+        return np.asarray(masses) * self.atmosphericPressure / self.atmosphericDensity * (compression + np.expm1(-logRatio))
+
+    def flowFunctionDrops(self, masses: np.ndarray, airVolumes: np.ndarray) -> np.ndarray:
+
+        '''
+
+        The fall of the flow function b = int dp / rho, zero at the atmosphere, from each link's inlet to
+        its outlet [J/kg]. A valve's mass flow times it is the energy the valve loses, a fan's the work it
+        puts in, negative.
+
+        '''
+
+        index, ratios = self.commonIndex(), np.asarray(masses, dtype = float) / airVolumes / self.atmosphericDensity
+        logRatio = np.log(ratios)
+        compression = logRatio if index == 1.0 else index / (index - 1.0) * np.expm1((index - 1.0) * logRatio)
+        # The atmosphere's zero sits last, where index -1 finds it
+        functions = np.append(self.atmosphericPressure / self.atmosphericDensity * compression, 0.0)
+        return np.array([functions[inlet] - functions[outlet] for inlet, outlet in self._ends])
 
     def breakTimes(self) -> list[float]:
         '''Every time a valve's opening changes its rate (its programs' ramp starts and ends) [s].'''

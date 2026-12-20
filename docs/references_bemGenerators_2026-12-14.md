@@ -99,10 +99,31 @@ Sources for particle methods roadmap item 22: a pressure applied to the free sur
 - **Key findings:**
   - A surface pressure makes much larger waves than a bed bump with the same forcing in the fKdV equation.
 
-## Pneumatic tsunami simulators (Frontiers in Built Environment, 2021)
+## Evolution of Pneumatic Tsunami Simulators -- From Concept to Proven Experimental Technique
 
-- **URL:** <https://www.frontiersin.org/journals/built-environment/articles/10.3389/fbuil.2021.674659/pdf>; Chandler et al. (2021), Frontiers in Built Environment (open access; full author list and title to be taken from the paper)
-- **Accessed:** 2026-12-14 (search result only)
-- **Relevance:** Laboratory pneumatic generators that displace large volumes of water under control: candidate performance data for the chamber (22e, 22g).
+- **URL:** <https://www.frontiersin.org/journals/built-environment/articles/10.3389/fbuil.2021.674659/pdf>; Chandler, I. et al. (2021), Frontiers in Built Environment 7, 674659 (open access)
+- **Accessed:** 2026-12-14 (search result), 2026-12-19 (pages on the second and third generations, figures 9 to 13)
+- **Relevance:** A laboratory generator with every part of 22g's system: a vacuum pump, an air valve, a tank of water and the wave it releases. Read as a candidate reference for the coupled generator as a whole.
 - **Key findings:**
-  - Three generations of pneumatic tsunami simulators and their laboratory performance; not yet read.
+  - Third generation: a tank 3.96 m wide, 4.0 m tall and 4.45 m long in 1.0 m of water, two side-channel vacuum pumps (Zepher RT-95330) and a 7 inch butterfly valve opened by up to about 31 degrees.
+  - Figure 10 plots valve angle, pressure at the tank's base, tank level (1.5 to 3.0 m) and the surface at three gauges for a 200 s N-wave.
+  - Not used as a reference: the 20 to 245 s waves are 63 to 769 m long in a flume with 27.6 m of flat bed, so they reflect from the slope while they are made; the largest overtop the slope; the pressure is plotted in volts; the valve's flow coefficient against angle and the pumps' curves are not given.
+
+## Method and apparatus for producing progressive waves suitable for surfing using staggered wave generators in sequence
+
+- **URL:** <https://patents.google.com/patent/US9777494B2/en>; US 9,777,494 B2, Lochtefeld, T.J. & Bastenhof, D., assigned to Surf Loch
+- **Accessed:** 2026-12-19 (the passages below checked in the patent's text)
+- **Relevance:** Published sizes and timing of a pneumatic pool's chambers, for 22g's pool case.
+- **Key findings:**
+  - Worked examples take a caisson width of 4.0 m and a starting wave height of 1.0 m on a floor depth of 2.0 m.
+  - Neighbors fire about 1 s apart, the time a wave segment takes from one caisson's front wall to the next; the same chambers repeat after 10 s or less to 90 s or more.
+  - The pool's walls stand 2 to 10 ft or more above the water.
+  - Each caisson has its own compressed-air chamber behind it. No pressures, chamber lengths, lip drafts, valve sizes or fan data are given.
+
+## How the Endless Surf wave technology system works
+
+- **URL:** <https://wavepoolmag.com/how-the-endless-surf-wave-system-works/>; Wave Pool Magazine staff, 8 December 2026. With it: Ginestet, C. (17 March 2021), Guest blog: Pneumatic wave pool technology crash course, <https://wavepoolmag.com/guest-blog-pneumatic-wave-pool-technology-crash-course/>
+- **Accessed:** 2026-12-19
+- **Relevance:** Searched for a working pool's chamber sizes and pressures (22g); neither article gives any.
+- **Key findings:**
+  - 34 caissons in one model and 48 in a larger one; waves generally 3 to 6 ft, up to 7 ft.

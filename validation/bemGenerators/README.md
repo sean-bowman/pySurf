@@ -1,6 +1,6 @@
 # Generators in the Boundary Element Model
 
-Checks and validations of the boundary element model's generators (`bemSolver.BemSolver`): a pressure applied to the free surface (`applyPressure`), a bed whose nodes move (`moveBed`), and the left wall moving as a piston (`attachPiston`). The moving bed and wall enter the boundary solution as given flux, V . n at the two ends of each element, so the flux may jump at a corner of the bed; two bed nodes at one place make such a corner with no face between them. The air side of a pneumatic generator (`airNetwork`), which drives a chamber's surface pressure, is checked here against closed forms, and the linear theory of a chamber behind a lip (`chamberTheory`) against Porter (2025). The chamber itself runs in the boundary element model (`bemChamber`), checked against that theory. The piston that also absorbs is checked against linear absorption theory, and a pressure moving over the surface against exact linear theory, the hydraulic limit and Wu's (1987) forced KdV theory.
+Checks and validations of the boundary element model's generators (`bemSolver.BemSolver`): a pressure applied to the free surface (`applyPressure`), a bed whose nodes move (`moveBed`), and the left wall moving as a piston (`attachPiston`). The moving bed and wall enter the boundary solution as given flux, V . n at the two ends of each element, so the flux may jump at a corner of the bed; two bed nodes at one place make such a corner with no face between them. The air side of a pneumatic generator (`airNetwork`), which drives a chamber's surface pressure, is checked here against closed forms, and the linear theory of a chamber behind a lip (`chamberTheory`) against Porter (2025). The chamber itself runs in the boundary element model (`bemChamber`), checked against that theory. The piston that also absorbs is checked against linear absorption theory, and a pressure moving over the surface against exact linear theory, the hydraulic limit and Wu's (1987) forced KdV theory. The air network and the chambers' water run together as a whole generator (`coupledGenerator`), checked in its linear limits and by its energy balance.
 
 ## Contents
 
@@ -11,6 +11,7 @@ Checks and validations of the boundary element model's generators (`bemSolver.Be
 - [Chamber in the boundary element model](#chamber-in-the-boundary-element-model)
 - [The absorbing piston](#the-absorbing-piston)
 - [The moving pressure](#the-moving-pressure)
+- [The coupled generator](#the-coupled-generator)
 - [Running](#running)
 
 ## Exact checks
@@ -261,6 +262,57 @@ The focused tank has to hold back the early, unfocused part of the train, which 
 - **P = 0.2.** The surface overturns under the patch at t = 10.7, 0.57 h ahead of its center and 0.55 h above still water, before any soliton leaves. The forced KdV theory, which cannot overturn, sheds solitons there every 28.
 - **Wu's printed periods** (58 at P = 0.1, 32.4 at 0.2) belong to his regularized equation (eq. 58), which gives 58.3 and 31.3 here; his eq. 15 gives 54.6 and 28.4.
 
+## The coupled generator
+
+`coupledGenerator.CoupledGenerator` closes the air network and the chambers' water together: the chamber's gauge pressure presses on its water, and the water's level sets the chamber's air volume. Each chamber drives its own two-dimensional slice of water as wide as the chamber. The chambers share the plenum and the fan and exchange no water, which is exact for chambers fired together along a straight wall and leaves the wave's direction along the wall out of a peel. Over each water step the air's masses are integrated by LSODA under a polynomial of the chamber's volume, corrected once from the water's own step, and the pressure enters the water through its exact impulse.
+
+**The generator as a whole is not validated.** No reference with a full system's inputs was found. The checks are its linear limits against Porter's theory, its own energy balance and its resolution.
+
+The pool chamber has h = 2.0 m, a width of 4.0 m, neighbors fired 1 s apart and cycles 10 s apart, values Surf Loch's patent (US 9,777,494 B2) gives as examples. The rest is illustrative, because no published values were found: chamber length 3.0 m, lip 1.2 m deep and 0.2 m thick, freeboard 2.0 m, inlet C_d A 0.6 m^2, exhaust 0.12 m^2, inlets that start to shut 1.2 s after they start to open, with ramps of 0.4 s, and for four chambers a 200 m^3 plenum and a fan of 60 m^3/s free flow. The plenum starts at the fan's shutoff pressure, 6 kPa.
+
+- **absorption1.5:** the chamber section's compressible case at Kh = 1.5 with its linear turbine replaced by one valve inside its linear stretch and V_0 = lambda_2 gamma p_a W.
+- **firingLinear:** one pool chamber with a thin lip (t/h = 0.01) fired from 60 Pa. The reference is the Fourier synthesis of A^R P and q^R P under the run's own chamber pressure.
+- **single, singleFine:** one pool chamber on a quarter of the plenum and fan, surfaces at h/25 and h/50.
+- **sequence:** four chambers on the whole plenum, two cycles.
+
+### Criteria and results
+
+Set before the build and any run (2026-12-19).
+
+| Check | Bound | Result | Status |
+| --- | --- | --- | --- |
+| 1. Still water under air at rest stays still | 1e-10 m/s | within 1e-10 m/s | pass |
+| 1. Air mass, with what left for the atmosphere | 1e-9 | 4.0e-15 | pass |
+| 1. Fan's work = stored change + valve losses + work on the water | 1e-6 of the fan's work | 2.6e-9 | pass |
+| 1. Order of the coupled step on a shut chamber's oscillation | at least 3 | 4.2 to 4.4 | pass |
+| 1. Two chambers fired together against one on half the plenum and fan | 1e-6 | 4.8e-9 | pass |
+| 2. absorption1.5 against Porter: E; \|p_i\| | 0.03; 5 percent | 0.9169 against 0.9010; +0.79 percent | pass |
+| 2. absorption1.5 against the linear turbine's run: E; \|p_i\| | 0.005; 0.5 percent | -4e-6; -0.001 percent | pass |
+| 3. firingLinear, sea 3 h in front of the lip: rms; crest | 3 percent; 3 percent | 0.67 percent; -0.36 percent | pass |
+| 3. firingLinear, chamber's mean level: rms over its largest fall | 3 percent | 0.49 percent | pass |
+| 4. single: air's balance; water's energy over the work on it | 1e-6; 1 percent | 5.2e-10; +0.06 percent | pass |
+| 4. sequence, the same | 1e-6; 1 percent, over both cycles | 1.4e-9; +0.05 percent, stopped at 12.26 of 21 s | fail |
+| 5. Half the spacing: wave height at 3 h; work on the water | 2 percent | -0.02 percent; -0.03 percent | pass |
+
+**(3), the theory's synthesis.** The Fourier synthesis repeats after a set number of run lengths. The run was first read at 8, where the theory's long slosh wrapped onto its own start and the readings were 1.56, +0.15 and 0.72 percent, inside the same bands. The table takes the converged value, 128.
+
+**The sequence fails as set.** Its balances hold up to the stop, but the run does not reach its end. The first chamber's second firing meets a slosh standing 0.3 m high at the lip, 10 s after the first; as the inlet shuts, the water beside the lip rises and overturns inside the chamber, and the model cannot follow it (`pm22g_secondFiring`). The 6 kPa came from short runs of one chamber on a quarter of the plenum, where a second firing holds. The whole plenum sags less under one chamber, to 5.6 kPa as the first inlet opens against 4.6, and the first chamber peaks at 5.75 kPa against 5.13. One chamber on the whole plenum stops on its second firing at 6.0, 5.6 and 5.3 kPa and holds at 5.0.
+
+**The same sequence at 5 kPa runs to its end** (`sequenceLower`, added after the failure and read beside it, not one of the judged cases). Both cycles complete, the air's balance closes within 2.5e-9 of the fan's work and the water's energy stays within 0.06 percent of the work on it. The first chamber's slosh stands 0.2 m high at the lip as it fires again, and its steepest surface reaches dx/ds = 0.60, short of upright (0).
+
+The model has nothing to damp the slosh, where a real chamber loses energy to turbulence at the lip, so this limit belongs to the model and not to a pool.
+
+`pm22g_firing` shows one chamber through its firing, `pm22g_linear` checks 2 and 3, `pm22g_energy` check 4 and where the fan's work goes, `pm22g_sequence` and `pm22g_sequenceLower` the four chambers.
+
+### Readings without criteria
+
+- **Wave height:** one push makes a wave of 0.47 m from crest to trough at 3 h on a quarter of the plenum, 0.54 to 0.55 m on the whole one. In the short runs a single push at 7 kPa held and made 0.57 m; at 10 to 12 kPa the water overturned inside the chamber at every chamber length tried, 2 to 4 m. The patent's example of 1.0 m on 2.0 m of water is out of this model's reach with these inputs.
+- **Plenum sag:** in the sequence's first cycle the plenum falls from 6.0 to 5.1 kPa as each inlet opens. The four waves stand 0.551, 0.537, 0.537 and 0.544 m: the sag costs the later chambers 1 to 3 percent. At 5 kPa it falls to 4.3 and the waves stand 0.474, 0.464, 0.464 and 0.470 m, 1 to 2 percent down.
+- **Second cycle:** at 5 kPa the waves are 0.9 to 1.0 percent higher than the first cycle's (0.479, 0.469, 0.469 and 0.474 m), on water still moving from it.
+- **Where the fan's work goes:** single: 77 percent to the water, 10 to the inlet valves, 13 to the exhausts, of 25.0 kJ. The sequence's first cycle: 77, 8 and 15 percent of 134 kJ. Both cycles at 5 kPa: 79, 8 and 13 percent of 195 kJ. The fan's Q dp is 1.6 to 1.9 percent above its work in the balance: Q dp keeps the air at its inlet density, and the balance follows the density as the fan compresses it.
+- **Returning water:** it compresses the chamber's air through the exhaust to 0.78 kPa at t = 3.4 s in single, 1.0 kPa in the sequence.
+- **The slosh:** the chamber's mean level settles to 1 cm within 10 s of a firing. The side-to-side slosh persists past 26 s.
+
 ## Running
 
 ```bash
@@ -274,6 +326,8 @@ python absorbingPiston.py plan
 python movingPressure.py linear1
 python movingPressure.py reference
 python movingPressure.py compare
+python coupledGeneratorRuns.py single
+python coupledGeneratorRuns.py compare
 ```
 
-`check` integrates eq. 22 against figures 5a, 6a and 7a and writes `results/hammackBlock_linearCheck.json`; each case writes `results/hammackBlock_<case>_<spacing>.json`. The near-field cases take 3 to 15 minutes on the CPU at h/10, the far field 10 hours at h/4. `airNetworkChecks.py` runs the air network's five checks in about 9 seconds and writes `results/airNetwork_checks.json`. `chamberTheoryChecks.py` checks the chamber theory against Porter's table and figures in about 2 minutes and writes `results/chamberTheory_checks.json`. Each `chamberBem.py` case writes `results/chamberBem_<case>.json`; the cases take 6 minutes (radiation at Kh = 2.5) to 5.5 hours (scattering at Kh = 0.8, whose sea is longest) on one CPU core with two BLAS threads. Each `absorbingPiston.py` case writes `results/absorbingPiston_<case>.json` in 2 to 14 minutes, the half spacing in 1.1 hours and the focused group in 2.9 hours; `plan` prints every case's tank length, nodes and record. Each `movingPressure.py` case writes `results/movingPressure_<case>.json`: 9 to 26 minutes for most, 1 to 2.1 hours for `linear1fine`, `linear0.6` and `soliton0.1`, 7.2 and 7.6 hours for `soliton0.1fine` and `soliton0.05`, each with two BLAS threads. `reference` checks the forced KdV solver and the lee wave's reading and writes `results/movingPressure_reference.json`; `compare` prints the readings that take more than one run and the shed solitons' speeds.
+`check` integrates eq. 22 against figures 5a, 6a and 7a and writes `results/hammackBlock_linearCheck.json`; each case writes `results/hammackBlock_<case>_<spacing>.json`. The near-field cases take 3 to 15 minutes on the CPU at h/10, the far field 10 hours at h/4. `airNetworkChecks.py` runs the air network's five checks in about 9 seconds and writes `results/airNetwork_checks.json`. `chamberTheoryChecks.py` checks the chamber theory against Porter's table and figures in about 2 minutes and writes `results/chamberTheory_checks.json`. Each `chamberBem.py` case writes `results/chamberBem_<case>.json`; the cases take 6 minutes (radiation at Kh = 2.5) to 5.5 hours (scattering at Kh = 0.8, whose sea is longest) on one CPU core with two BLAS threads. Each `absorbingPiston.py` case writes `results/absorbingPiston_<case>.json` in 2 to 14 minutes, the half spacing in 1.1 hours and the focused group in 2.9 hours; `plan` prints every case's tank length, nodes and record. Each `movingPressure.py` case writes `results/movingPressure_<case>.json`: 9 to 26 minutes for most, 1 to 2.1 hours for `linear1fine`, `linear0.6` and `soliton0.1`, 7.2 and 7.6 hours for `soliton0.1fine` and `soliton0.05`, each with two BLAS threads. `reference` checks the forced KdV solver and the lee wave's reading and writes `results/movingPressure_reference.json`; `compare` prints the readings that take more than one run and the shed solitons' speeds. Each `coupledGeneratorRuns.py` case writes `results/coupledGenerator_<case>.json`: 6 to 7 minutes for `firingLinear` and `single`, 42 minutes for `singleFine`, 1.8 hours for `absorption1.5`, and 56 minutes for a sequence that runs to its end; `--surfaces` also keeps the surfaces every 0.1 s, and `compare` judges every record there is.

@@ -42,6 +42,10 @@ integrated with the step's Runge-Kutta weights. The surfaces are stepped by four
 and each is regridded to its spacing and smoothed (Longuet-Higgins and Cokelet's five points) at the
 configured intervals.
 
+An air model outside this module can press on the chamber instead (`coupledGenerator`): `surfaceRates`
+gives both surfaces' rates without a pressure, `impulseStep` takes one Runge-Kutta step under a given
+pressure impulse, and `acceptStep` moves the solver to the step's end.
+
 Validation status: against Porter's (2025) linear theory (`chamberTheory`, itself checked against his
 table 1 and figures 2, 4 and 5) at a/h = 0.696, b/h = 0.25, lip thickness t/h = 0.01, surfaces at
 h/25. Scattering passes at Kh = 0.8, 1.5 and 2.5 and with the air's compressibility: E within 0.023
@@ -352,6 +356,25 @@ def twoEndedDistances(length: float, startSpacing: float, endSpacing: float, lar
     count = max(1, int(round(density[-1])))
     return np.interp(np.linspace(0.0, density[-1], count + 1), density, fine)
 
+def surfaceAreaRate(surface: np.ndarray, velocity: np.ndarray) -> float:
+
+    '''
+
+    The rate of the area under a surface polygon, int eta dx by the trapezoidal rule, as its nodes
+    move [m^2/s].
+
+    Parameters:
+    -----------
+    surface : np.ndarray
+        Nodes (x, eta) from left to right, shape (N, 2) [m]
+    velocity : np.ndarray
+        The nodes' velocities, shape (N, 2) [m/s]
+
+    '''
+
+    width, height = np.diff(surface[:, 0]), surface[1:, 1] + surface[:-1, 1]
+    return float(0.5 * np.sum((velocity[1:, 1] + velocity[:-1, 1]) * width + height * np.diff(velocity[:, 0])))
+
 class ChamberSolver:
 
     '''
@@ -422,6 +445,10 @@ class ChamberSolver:
             raise InvalidInputError('A turbine needs a positive flow coefficient and a compressibility of zero or more.',
                                     parameterName = 'flowCoefficient', value = (flowCoefficient, compressibility))
         self._imposed, self.flowCoefficient, self.compressibility = None, float(flowCoefficient), float(compressibility)
+
+    def hasPressure(self) -> bool:
+        '''Whether the chamber's pressure is imposed or set by a turbine here.'''
+        return self._imposed is not None or self.flowCoefficient > 0.0
 
     def attachPiston(self, motion) -> None:
         '''Move the left wall as a piston from here on: displacement(t) [m] and velocity(t) [m/s], positive into the water.'''
@@ -500,6 +527,20 @@ class ChamberSolver:
         chamberRate = -gravity * chamber[:, 1] + 0.5 * np.sum(chamberVelocity**2, axis = 1) - pressure / self.density
         return seaVelocity, seaRate, chamberVelocity, chamberRate, pressureRate, pressure, flux
 
+    def surfaceRates(self, sea: np.ndarray, seaPotential: np.ndarray, chamber: np.ndarray, chamberPotential: np.ndarray,
+                     time: float) -> tuple:
+
+        '''
+
+        Both surfaces' rates with no pressure of this solver's own attached: the sea's velocities and
+        potential rate, the chamber's velocities and potential rate, and the chamber's flux Q [m^2/s].
+
+        '''
+
+        seaVelocity, seaRate, chamberVelocity, chamberRate, _, _, flux = self._rates(sea, seaPotential, chamber,
+                                                                                     chamberPotential, 0.0, time)
+        return seaVelocity, seaRate, chamberVelocity, chamberRate, flux
+
     # -- Stepping -- #
     def stableTimeStep(self) -> float:
         '''A share of sqrt(spacing / g) on the shortest surface element, and half the turbine's time constant [s].'''
@@ -509,6 +550,73 @@ class ChamberSolver:
         if self.compressibility > 0.0 and self._imposed is None:
             timeStep = min(timeStep, 0.5 * self.compressibility / self.flowCoefficient)
         return timeStep
+
+    def impulseStep(self, first: tuple, timeStep: float, middleImpulse: float, endImpulse: float) -> tuple:
+
+        '''
+
+        One fourth-order Runge-Kutta step under a chamber pressure given by its impulse, I(t) = int P dt
+        from the step's start, without keeping it. P is uniform over the chamber's surface, so psi = phi
+        + I / rho follows the dynamic condition with no pressure in it, and each stage takes phi = psi -
+        I / rho: the pressure's effect is exact however fast it changes within the step.
+
+        Parameters:
+        -----------
+        first : tuple
+            `surfaceRates` at the step's start
+        timeStep : float
+            [s]
+        middleImpulse, endImpulse : float
+            I at the step's middle and end [Pa s]
+
+        Returns:
+        --------
+        tuple : (sea, seaPotential, chamber, chamberPotential) at the step's end, and the rate of the
+            area under the chamber's surface at the step's middle, the mean of the two middle stages'
+            [m^2/s]
+
+        '''
+
+        start = (self.sea, self.seaPotential, self.chamber, self.chamberPotential)
+        stages, middleRates = [first], []
+        for share, impulse in ((0.5, middleImpulse), (0.5, middleImpulse), (1.0, endImpulse)):
+            stage = [value + share * timeStep * rate for value, rate in zip(start, stages[-1])]
+            stage[3] = stage[3] - impulse / self.density
+            stages.append(self.surfaceRates(*stage, self.time + share * timeStep))
+            if share == 0.5:
+                middleRates.append(surfaceAreaRate(stage[2], stages[-1][2]))
+        end = [value + timeStep * sum(weight * stage[part] for weight, stage in zip((1.0, 2.0, 2.0, 1.0), stages)) / 6.0
+               for part, value in enumerate(start)]
+        end[3] = end[3] - endImpulse / self.density
+        return tuple(end), 0.5 * (middleRates[0] + middleRates[1])
+
+    def acceptStep(self, surfaces: tuple, timeStep: float) -> None:
+
+        '''
+
+        Keep the surfaces (sea, seaPotential, chamber, chamberPotential) a step ended on: set the clock,
+        hold the wall and lip nodes on their solids, and regrid and smooth at the configured intervals.
+
+        Raises:
+        -------
+        GeometryError : When a surface reaches the lip's tip or the bed.
+
+        '''
+
+        self.sea, self.seaPotential, self.chamber, self.chamberPotential = surfaces
+        self.time, self.steps, self.timeStep = self.time + timeStep, self.steps + 1, timeStep
+        self.sea[0, 0], self.sea[-1, 0] = self._leftX(self.time), self.lipFront
+        self.chamber[0, 0], self.chamber[-1, 0] = self.lipBack, self.backX
+        if min(self.sea[-1, 1], self.chamber[0, 1]) <= -self.geometry.lipDraft + self.tipSpacing:
+            raise GeometryError("The water has fallen to the lip's tip.", context = {'time': self.time})
+        config = self.config
+        if config.smoothingInterval and self.steps % config.smoothingInterval == 0:
+            self.sea, self.seaPotential = smoothSurface(self.sea, self.seaPotential)
+            self.chamber, self.chamberPotential = smoothSurface(self.chamber, self.chamberPotential)
+        if config.regridInterval and self.steps % config.regridInterval == 0:
+            spacing = lambda arc: np.full_like(np.asarray(arc, dtype = float), config.surfaceSpacing)
+            self.sea, self.seaPotential = regridSurface(self.sea, self.seaPotential, spacing)
+            self.chamber, self.chamberPotential = regridSurface(self.chamber, self.chamberPotential, spacing)
 
     def step(self, timeStep: Optional[float] = None) -> float:
 
@@ -536,26 +644,10 @@ class ChamberSolver:
                            state0[4] + share * dt * rates[4])
             stages.append(self._rates(*current, t0 + offset * dt))
         combined = [sum(weight * stage[part] for weight, stage in zip(weights, stages)) / 6.0 for part in range(5)]
-        self.sea = state0[0] + dt * combined[0]
-        self.seaPotential = state0[1] + dt * combined[1]
-        self.chamber = state0[2] + dt * combined[2]
-        self.chamberPotential = state0[3] + dt * combined[3]
         self.pressureState = state0[4] + dt * combined[4]
         self.turbineEnergy += dt * sum(weight * stage[5] * stage[6] for weight, stage in zip(weights, stages)) / 6.0
         self.chamberPressure, self.chamberFlux = stages[0][5], stages[0][6]
-        self.time, self.steps, self.timeStep = t0 + dt, self.steps + 1, dt
-        self.sea[0, 0], self.sea[-1, 0] = self._leftX(self.time), self.lipFront
-        self.chamber[0, 0], self.chamber[-1, 0] = self.lipBack, self.backX
-        if min(self.sea[-1, 1], self.chamber[0, 1]) <= -self.geometry.lipDraft + self.tipSpacing:
-            raise GeometryError("The water has fallen to the lip's tip.", context = {'time': self.time})
-        config = self.config
-        if config.smoothingInterval and self.steps % config.smoothingInterval == 0:
-            self.sea, self.seaPotential = smoothSurface(self.sea, self.seaPotential)
-            self.chamber, self.chamberPotential = smoothSurface(self.chamber, self.chamberPotential)
-        if config.regridInterval and self.steps % config.regridInterval == 0:
-            spacing = lambda arc: np.full_like(np.asarray(arc, dtype = float), config.surfaceSpacing)
-            self.sea, self.seaPotential = regridSurface(self.sea, self.seaPotential, spacing)
-            self.chamber, self.chamberPotential = regridSurface(self.chamber, self.chamberPotential, spacing)
+        self.acceptStep(tuple(state0[part] + dt * combined[part] for part in range(4)), dt)
         return dt
 
     # -- Readings -- #
