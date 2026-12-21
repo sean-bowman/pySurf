@@ -589,6 +589,60 @@ def testTheDeviceDampsAsTheHostDoes():
     assert speed['damped'] < 0.9 * speed['free']
     assert hostParticles.velocities[outside, 0] == pytest.approx(freeParticles.velocities[outside, 0], abs = 2e-3)
 
+def testADampingZoneAcrossTheChannelDampsByItsPlaceInY():
+
+    # Across a 3D channel the rate follows y and both horizontal components lose speed
+    bed = Bathymetry([0.0, length], [0.0, 0.0], stillWaterLevel = depth)
+    boundary = BedBoundary(bed, spacing, nLayers = 3, wallTop = 0.9, endWallTop = 0.9, width = 1.0)
+    particles = ParticleSystem.assemble(latticePoints([0.0, 0.0, 0.0], [length, 1.0, depth], spacing), boundary.positions(),
+                                        spacing, constants.freshwaterDensity)
+    fluid = particles.isFluid
+    particles.velocities[fluid] = [2.0, 1.0, 3.0]
+    zone = DampingZone(0.5, 1.0, 5.0, axis = 1)
+    zone.damp(particles, 0.01)
+    factor = np.exp(-0.01 * zone.rates(particles.positions[fluid, 1]))
+
+    assert particles.velocities[fluid, 0] == pytest.approx(2.0 * factor, rel = 1e-14)
+    assert particles.velocities[fluid, 1] == pytest.approx(1.0 * factor, rel = 1e-14)
+    assert np.all(particles.velocities[fluid, 2] == 3.0)
+    assert particles.velocities[fluid & (particles.positions[:, 1] < 0.5), 0] == pytest.approx(2.0)
+
+    with pytest.raises(InvalidInputError):
+        DampingZone(0.5, 1.0, 5.0, axis = 2)
+    flat, flatParticles = channel()
+    with pytest.raises(ValueError):
+        solverFor(flat, flatParticles).attachDamping(DampingZone(0.5, 1.0, 5.0, axis = 1))
+
+@needsWarp
+def testTheDeviceDampsAcrossTheChannelAsTheHostDoes():
+
+    bed = Bathymetry([0.0, length], [0.0, 0.0], stillWaterLevel = depth)
+    boundary = BedBoundary(bed, spacing, nLayers = 3, wallTop = 0.9, endWallTop = 0.9, width = 1.0)
+
+    def run(resident: bool) -> ParticleSystem:
+        particles = ParticleSystem.assemble(latticePoints([0.0, 0.0, 0.0], [length, 1.0, depth], spacing), boundary.positions(),
+                                            spacing, constants.freshwaterDensity)
+        fluid = particles.isFluid
+        particles.velocities[fluid, 1] = 0.1 * np.sin(math.pi * particles.positions[fluid, 1])
+        config = SimulationConfig(dimensions = 3, domainMin = np.array([-0.5, -0.5, -0.5]),
+                                  domainMax = np.array([length + 0.5, 1.5, 1.0]), particleSpacing = spacing, maxTimeStep = 5e-4,
+                                  gravity = np.array([0.0, 0.0, -constants.gravity]),
+                                  speedOfSound = 10.0 * math.sqrt(constants.gravity * depth), alphaViscosity = 0.02,
+                                  backend = 'gpu', initialSurface = lambda x: depth + 0.0 * x)
+        solver = WcsphSolver(config, boundary = boundary)
+        solver.initialize(particles)
+        solver.attachDamping(DampingZone(0.6, 1.0, 6.0, axis = 1))
+        if resident:
+            solver.advance(0.02)
+        else:
+            while solver.time < 0.02 - 1e-12:
+                solver.step()
+        return particles
+
+    host, device = run(False), run(True)
+    fluid = host.isFluid
+    assert device.velocities[fluid] == pytest.approx(host.velocities[fluid], abs = 1e-9)
+
 @needsWarp
 def testTheEnergyBudgetAndADampingZoneRefuseEachOther():
 

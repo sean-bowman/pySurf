@@ -26,7 +26,9 @@ The solver uses the device in one of two ways:
                 position and speed until the state comes back, and whose paddle
                 (`waveMakers.Paddle`) a device kernel places at each step's end (`placePaddle`),
                 an absorbing one reading the water in front of it first (`columnMass`);
-                or a height-field bed in its tank.
+                under a pressure on the surface read at each step's start (`setSurfacePressure`);
+                or a height-field bed in its tank. Towed bodies (`waveMakers.TowedBody`) are
+                placed at each step's end by another (`placeBodies`).
 
 The state is float64 on the device as on the host: positions, velocities and densities are
 integrated in float64, and the pair sums run in float32. A float32 coordinate 30 m from the
@@ -308,6 +310,24 @@ def elasticSlope(before: wp.float64, after: wp.float64, referenceDensity: wp.flo
                  - elasticEnergy(before, referenceDensity, scale, tension)) / change
     return slope
 
+@wp.func
+def pressureAbove(x: float, table: wp.array(dtype = float), start: float, spacing: float, pressed: int) -> float:
+
+    '''
+
+    The pressure on the surface above x [Pa], linear between the table's nodes and its end value past
+    them; 0 without `pressed` (`WcsphSolver.attachSurfacePressure`).
+
+    '''
+
+    if pressed == 0:
+        return 0.0
+    last = table.shape[0] - 1
+    place = wp.clamp((x - start) / spacing, 0.0, float(last))
+    node = wp.min(int(place), last - 1)
+    share = place - float(node)
+    return (1.0 - share) * table[node] + share * table[node + 1]
+
 @wp.kernel
 def accelerationKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows: wp.array(dtype = wp.vec3),
                        precise: int, period: float, kind: int, velocities: wp.array(dtype = wp.vec3),
@@ -318,7 +338,8 @@ def accelerationKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows:
                        gradients: wp.array(dtype = wp.mat33), limited: int, closure: int,
                        eddyAlphas: wp.array(dtype = float), referenceDensity: float, waterTerm: float,
                        momentum: int, momentumMatrices: wp.array(dtype = wp.mat33), kernelSums: wp.array(dtype = float),
-                       pairFloor: float, result: wp.array(dtype = wp.vec3), budget: int,
+                       pairFloor: float, surfaceTable: wp.array(dtype = float), tableStart: float, tableSpacing: float,
+                       pressed: int, result: wp.array(dtype = wp.vec3), budget: int,
                        parts: wp.array2d(dtype = wp.vec3)):
 
     '''
@@ -327,7 +348,8 @@ def accelerationKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows:
     boundary, each pair at h_ij = (h_i + h_j) / 2. With `momentum` 1 or 2 the gradient takes the
     pair average or the reverse form of the kernel gradient correction, from `momentumMatrices` and
     `kernelSums` (`momentumMatrixKernel`; `sphSolver.pairAccelerations`), the pair average falling
-    back to grad W_ij where det((M_i + M_j) / 2) < `pairFloor`. With `limited`, a fluid pair's Pi_ij takes its
+    back to grad W_ij where det((M_i + M_j) / 2) < `pairFloor`. With `pressed`, both pressures of a
+    pair are taken over the pressure on the surface above i (`pressureAbove`). With `limited`, a fluid pair's Pi_ij takes its
     velocity difference less its linear part from the velocity `gradients`
     (`sphSolver.limitedVelocityDifference`) and acts where both differences approach. With `closure`
     1, every fluid pair's Pi_ij adds the physical viscosity's term (`sphSolver.closureViscosity` with
@@ -349,7 +371,8 @@ def accelerationKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows:
     lowI = lows[i]
     velocityI = velocities[i]
     densityI = densities[i]
-    own = pressures[i] / (densityI * densityI)
+    above = pressureAbove(pointI[0], surfaceTable, tableStart, tableSpacing, pressed)
+    own = (pressures[i] - above) / (densityI * densityI)
     gradientI = wp.mat33(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
     if limited != 0:
         gradientI = gradients[i]
@@ -417,10 +440,11 @@ def accelerationKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows:
                     / (r * r * densityI * densityJ)
             slope = kernelSlope(r, h, normalization(sigmaUnit, h, dims), kind)
             # The uncorrected sum keeps its own arithmetic, so its float32 rounding is unchanged
-            pressurePart = -(own + pressures[j] / (densityJ * densityJ)) * masses[j] * slope / r * d
+            pressureJ = pressures[j] - above
+            pressurePart = -(own + pressureJ / (densityJ * densityJ)) * masses[j] * slope / r * d
             viscousPart = -viscosity * masses[j] * slope / r * d
             if momentum == 0:
-                coefficient = -(own + pressures[j] / (densityJ * densityJ) + viscosity) * masses[j]
+                coefficient = -(own + pressureJ / (densityJ * densityJ) + viscosity) * masses[j]
                 total += coefficient * slope / r * d
             else:
                 if momentum == 1:
@@ -430,7 +454,7 @@ def accelerationKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows:
                         pressurePart = pairMatrix * pressurePart
                         viscousPart = pairMatrix * viscousPart
                 else:
-                    other = pressures[j] / (densityJ * densityJ)
+                    other = pressureJ / (densityJ * densityJ)
                     pressurePart = -masses[j] * ((own * momentumMatrices[j] + other * matrixI) * (slope / r * d))
                 total += pressurePart + viscousPart
             if budget != 0:
@@ -910,12 +934,14 @@ def wallPressureKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows:
                        precise: int, period: float, kind: int, fluid: wp.array(dtype = wp.uint8),
                        densities: wp.array(dtype = float), pressures: wp.array(dtype = float),
                        lengths: wp.array(dtype = float), maxLength: float, sigmaUnit: float, dims: int, gravity: wp.vec3, referenceDensity: wp.float64, stiffness: wp.float64,
-                       densities64: wp.array(dtype = wp.float64)):
+                       densities64: wp.array(dtype = wp.float64), surfaceTable: wp.array(dtype = float),
+                       tableStart: float, tableSpacing: float, pressed: int):
 
     '''
 
     `sphSolver.extrapolatedWallPressure` on each boundary particle, with the density that carries
-    the pressure. Only boundary entries are written and only fluid entries read.
+    the pressure, held at the pressure on the surface above it (`pressureAbove`) or over. Only
+    boundary entries are written and only fluid entries read.
 
     '''
 
@@ -951,7 +977,7 @@ def wallPressureKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows:
             total += value * (pressures[j] + densities[j] * wp.dot(gravity, d))
     pressure = float(0.0)
     if weight > 0.0:
-        pressure = wp.max(total / weight, 0.0)
+        pressure = wp.max(total / weight, pressureAbove(pointI[0], surfaceTable, tableStart, tableSpacing, pressed))
     pressures[i] = pressure
     density = referenceDensity * wp.pow(wp.float64(1.0) + wp.float64(pressure) / stiffness, wp.float64(1.0 / 7.0))
     densities64[i] = density
@@ -1161,16 +1187,23 @@ def applyShepard(filtered: wp.array(dtype = float), fluid: wp.array(dtype = wp.u
 
 @wp.kernel
 def equationOfState(densities: wp.array(dtype = wp.float64), referenceDensity: wp.float64, stiffness: wp.float64,
-                    fluid: wp.array(dtype = wp.uint8), tension: int, pressures: wp.array(dtype = float)):
+                    fluid: wp.array(dtype = wp.uint8), tension: int, pressures: wp.array(dtype = float),
+                    points: wp.array(dtype = wp.vec3), surfaceTable: wp.array(dtype = float), tableStart: float,
+                    tableSpacing: float, pressed: int):
 
-    '''Tait pressure B ((rho / rho0)^7 - 1), negative pressure clamped to zero except in the fluid with `tension`.'''
+    '''
+
+    Tait pressure B ((rho / rho0)^7 - 1), held at zero, or at the pressure on the surface above it
+    (`pressureAbove`), or over, except in the fluid with `tension`.
+
+    '''
 
     i = wp.tid()
     ratio = densities[i] / referenceDensity
     square = ratio * ratio
     pressure = stiffness * (square * square * square * ratio - wp.float64(1.0))
     if tension == 0 or fluid[i] == wp.uint8(0):
-        pressure = wp.max(pressure, wp.float64(0.0))
+        pressure = wp.max(pressure, wp.float64(pressureAbove(points[i][0], surfaceTable, tableStart, tableSpacing, pressed)))
     pressures[i] = wp.float32(pressure)
 
 @wp.kernel
@@ -1463,8 +1496,29 @@ def placePaddle(positions: wp.array(dtype = wp.vec3d), velocities: wp.array(dtyp
     velocities[i] = v
 
 @wp.kernel
+def placeBodies(positions: wp.array(dtype = wp.vec3d), velocities: wp.array(dtype = wp.vec3d),
+                indices: wp.array(dtype = wp.int32), rest: wp.array(dtype = wp.vec3d), owner: wp.array(dtype = wp.int32),
+                shifts: wp.array(dtype = wp.float64), speeds: wp.array(dtype = wp.float64), axes: wp.array(dtype = wp.int32)):
+
+    '''
+
+    `waveMakers.TowedBody.place` for every body at once: each body particle at its rest place moved
+    its body's shift along its body's axis, with its body's speed along it.
+
+    '''
+
+    k = wp.tid()
+    b = owner[k]
+    x = rest[k]
+    v = wp.vec3d(wp.float64(0.0), wp.float64(0.0), wp.float64(0.0))
+    x[axes[b]] = x[axes[b]] + shifts[b]
+    v[axes[b]] = speeds[b]
+    positions[indices[k]] = x
+    velocities[indices[k]] = v
+
+@wp.kernel
 def dampHorizontal(positions: wp.array(dtype = wp.vec3d), velocities: wp.array(dtype = wp.vec3d),
-                   fluid: wp.array(dtype = wp.uint8), vertical: int, startX: wp.float64, span: wp.float64,
+                   fluid: wp.array(dtype = wp.uint8), vertical: int, axis: int, startX: wp.float64, span: wp.float64,
                    rate: wp.float64, timeStep: wp.float64):
 
     '''`waveMakers.DampingZone.damp`: the fluid's horizontal velocity damped over a step inside a zone.'''
@@ -1472,7 +1526,7 @@ def dampHorizontal(positions: wp.array(dtype = wp.vec3d), velocities: wp.array(d
     i = wp.tid()
     if fluid[i] == wp.uint8(0):
         return
-    share = wp.clamp((positions[i][0] - startX) / span, wp.float64(0.0), wp.float64(1.0))
+    share = wp.clamp((positions[i][axis] - startX) / span, wp.float64(0.0), wp.float64(1.0))
     if share <= wp.float64(0.0):
         return
     factor = wp.exp(-timeStep * rate * share * share)
@@ -1504,6 +1558,30 @@ def sumColumn(positions: wp.array(dtype = wp.vec3d), masses: wp.array(dtype = fl
     if away < wp.float64(1.0):
         weight = two / wp.float64(3.0) - away * away + wp.float64(0.5) * away * away * away
     wp.atomic_add(total, 0, wp.int64(wp.rint(weight * wp.float64(masses[i]) * scale)))
+
+@wp.kernel
+def sumStretches(positions: wp.array(dtype = wp.vec3d), masses: wp.array(dtype = float), fluid: wp.array(dtype = wp.uint8),
+                 stretches: wp.array(dtype = wp.vec3d), scale: wp.float64, totals: wp.array(dtype = wp.int64)):
+
+    '''
+
+    `surfacePressure.stretchMasses`: the fluid's mass between each stretch's two ends, each end a
+    smooth step, summed in integers so the order of the sum does not change it.
+
+    '''
+
+    i = wp.tid()
+    if fluid[i] == wp.uint8(0):
+        return
+    x = positions[i][0]
+    for k in range(stretches.shape[0]):
+        stretch = stretches[k]
+        rise = wp.clamp((x - stretch[0]) / stretch[2] + wp.float64(0.5), wp.float64(0.0), wp.float64(1.0))
+        fall = wp.clamp((stretch[1] - x) / stretch[2] + wp.float64(0.5), wp.float64(0.0), wp.float64(1.0))
+        weight = rise * rise * (wp.float64(3.0) - wp.float64(2.0) * rise) \
+            * fall * fall * (wp.float64(3.0) - wp.float64(2.0) * fall)
+        if weight > wp.float64(0.0):
+            wp.atomic_add(totals, k, wp.int64(wp.rint(weight * wp.float64(masses[i]) * scale)))
 
 @wp.func
 def convolutionWeights(u: wp.float64) -> wp.vec4d:
@@ -1763,12 +1841,15 @@ class PairSums:
         self._enforcement: tuple | None = None
         self._wallSlot = 0                                               # where the offshore wall's inputs start
         self._paddle: dict | None = None
+        self._bodies: dict | None = None
         self._capacity = 0
         self._device: dict[str, wp.array] = {}
         self._staging: dict[str, wp.array] = {}
         self._maxima = wp.zeros(2, dtype = wp.float64, device = self.device)
         self._column = wp.zeros(1, dtype = wp.int64, device = self.device)
         self._dampers: list[tuple[float, float, float]] = []             # (start, span, rate) of each damping zone
+        self._pressureTable: tuple | None = None                         # (values, start, spacing) of the surface pressure
+        self._stretches: tuple | None = None                             # (stretches, totals, unit)
 
     # -- Private Helper Methods -- #
     def _reserve(self, count: int) -> None:
@@ -2314,7 +2395,7 @@ class PairSums:
         self._momentumMatrices()
         self._launch(accelerationKernel, self._geometry + uploaded + [self._device['masses'], self._device['fluid']]
                      + self._lengthInputs + [soundSpeed, alpha, boundaryViscosityFactor, wp.vec3(*g)]
-                     + self._viscosityInputs + self._momentumInputs
+                     + self._viscosityInputs + self._momentumInputs + self._surfaceInputs
                      + [self._device['vector'], 0, self._noBudget['accelerationParts']])
 
         return self._download('vector')
@@ -2358,7 +2439,7 @@ class PairSums:
         self._launch(wallPressureKernel, self._geometry + [
             self._device['fluid'], self._upload('densities', densities), self._upload('pressures', pressures)]
             + self._lengthInputs + [wp.vec3(*g), float(referenceDensity),
-            float(referenceDensity * soundSpeed**2 / taitExponent), self._device['densities64']])
+            float(referenceDensity * soundSpeed**2 / taitExponent), self._device['densities64']] + self._surfaceInputs)
 
         return self._download('pressures')
 
@@ -2459,6 +2540,42 @@ class PairSums:
                         'turning': wp.array(np.asarray(turning, dtype = np.uint8), dtype = wp.uint8, device = self.device),
                         'hinge': (float(hinge[0]), float(hinge[1])), 'count': int(len(indices))}
 
+    def setBodies(self, bodies: list) -> None:
+
+        '''
+
+        The bodies `moveBodies` places (`waveMakers.TowedBody`), as (indices, restPositions, axis) for
+        each, shapes (M,) and (M, dim) [m] and the axis it moves along; an empty list for none.
+
+        '''
+
+        if not bodies:
+            self._bodies = None
+            return
+        indices = np.concatenate([np.asarray(index, dtype = np.int32) for index, _, _ in bodies])
+        rest = np.concatenate([np.asarray(places, dtype = float) for _, places, _ in bodies])
+        owner = np.concatenate([np.full(len(index), number, dtype = np.int32) for number, (index, _, _) in enumerate(bodies)])
+        self._bodies = {'indices': wp.array(indices, dtype = wp.int32, device = self.device),
+                        'rest': wp.array(padded(rest), dtype = wp.vec3d, device = self.device),
+                        'owner': wp.array(owner, dtype = wp.int32, device = self.device),
+                        'axes': wp.array(np.array([axis for _, _, axis in bodies], dtype = np.int32), dtype = wp.int32,
+                                         device = self.device),
+                        'count': int(indices.size), 'bodies': len(bodies)}
+
+    def moveBodies(self, states: list) -> None:
+
+        '''Place the bodies `setBodies` gave, each at (shift [m], speed [m/s]) along its axis.'''
+
+        bodies, d = self._bodies, self._device
+        if bodies is None or not bodies['count']:
+            return
+        shifts = wp.array(np.array([shift for shift, _ in states], dtype = np.float64), dtype = wp.float64, device = self.device)
+        speeds = wp.array(np.array([speed for _, speed in states], dtype = np.float64), dtype = wp.float64, device = self.device)
+        wp.launch(placeBodies, dim = bodies['count'], inputs = [d['positions'], d['velocities64'], bodies['indices'],
+                                                               bodies['rest'], bodies['owner'], shifts, speeds,
+                                                               bodies['axes']],
+                  device = self.device)
+
     def movePaddle(self, wall: dict) -> None:
 
         '''
@@ -2486,9 +2603,71 @@ class PairSums:
             self._enforcement[1][slot:slot + 6] = [float(wall['wallX']), float(wall['speed']), cosine, sine,
                                                    paddle['hinge'][1], float(wall['turnRate'])]
 
+    # -- Surface Pressure -- #
+    def setSurfacePressure(self, values: np.ndarray | None, start: float = 0.0, spacing: float = 1.0) -> None:
+
+        '''
+
+        The pressure on the surface for the sums that follow, from its values at nodes along the
+        channel (`WcsphSolver.attachSurfacePressure`).
+
+        Parameters:
+        -----------
+        values : np.ndarray | None
+            The pressure at each node, shape (K,), K at least 2 [Pa]; None for none
+        start, spacing : float
+            The first node's place and the nodes' spacing [m]
+
+        '''
+
+        if values is None:
+            self._pressureTable = None
+            return
+        values = np.asarray(values, dtype = np.float32)
+        if self._pressureTable is None or self._pressureTable[0].shape[0] != values.size:
+            table = wp.array(values, dtype = float, device = self.device)
+        else:
+            table = self._pressureTable[0]
+            table.assign(values)
+        self._pressureTable = (table, float(start), float(spacing))
+
+    @property
+    def _surfaceInputs(self) -> list:
+        '''The kernels' surface pressure arguments: the table, its start and spacing, and whether there is one.'''
+        if self._pressureTable is None:
+            return [self._noScalars, 0.0, 1.0, 0]
+        return [*self._pressureTable, 1]
+
+    def setStretches(self, stretches: np.ndarray | None, unit: float = 1.0) -> None:
+
+        '''
+
+        The stretches of the channel `stretchMasses` weighs, as (start, end, width of the step at each
+        end), shape (K, 3) [m], their masses summed in units of `unit` [kg]; None for none.
+
+        '''
+
+        if stretches is None or len(stretches) == 0:
+            self._stretches = None
+            return
+        stretches = np.asarray(stretches, dtype = float).reshape(-1, 3)
+        self._stretches = (wp.array(stretches, dtype = wp.vec3d, device = self.device),
+                           wp.zeros(len(stretches), dtype = wp.int64, device = self.device), float(unit))
+
+    def stretchMasses(self) -> np.ndarray:
+
+        '''The fluid's mass in each stretch `setStretches` gave (`surfacePressure.stretchMasses`) [kg].'''
+
+        stretches, totals, unit = self._stretches
+        d = self._device
+        totals.zero_()
+        self._launch(sumStretches, [d['positions'], d['masses'], d['fluid'], stretches, 1.0 / unit, totals])
+
+        return totals.numpy().astype(float) * unit
+
     def setDamping(self, zones: list) -> None:
         '''The damping zones (`waveMakers.DampingZone`) `residentIntegrate` applies; none clears them.'''
-        self._dampers = [(float(zone.startX), float(zone.endX - zone.startX), float(zone.rate)) for zone in zones]
+        self._dampers = [(float(zone.startX), float(zone.endX - zone.startX), float(zone.rate), int(zone.axis)) for zone in zones]
 
     def columnMass(self, wall: dict, knotSpacing: float, unit: float, bits: int) -> float:
 
@@ -2605,17 +2784,17 @@ class PairSums:
             self._launch(applyShepard, [d['scalar'], d['fluid'], d['densities64'], d['densities'], int(self.trackEnergy),
                                         d['masses']] + self._energyInputs + [budget['energies']])
         self._launch(equationOfState, [d['densities64'], physics['referenceDensity'], physics['stiffness'], d['fluid'],
-                                       int(self.negativePressure), d['pressures']])
+                                       int(self.negativePressure), d['pressures'], d['points']] + self._surfaceInputs)
         if self.extrapolateWalls:
             self._launch(wallPressureKernel, self._geometry + [d['fluid'], d['densities'], d['pressures']]
                          + self._lengthInputs + [physics['gravity'], physics['referenceDensity'], physics['stiffness'],
-                                                 d['densities64']])
+                                                 d['densities64']] + self._surfaceInputs)
         self._viscousGradients()
         self._momentumMatrices()
         self._launch(accelerationKernel, self._geometry + [d['velocities'], d['densities'], d['pressures'], d['masses'],
                                                            d['fluid']] + self._lengthInputs + [
             physics['soundSpeed'], physics['alpha'], physics['boundaryViscosityFactor'], physics['gravity']]
-                     + self._viscosityInputs + self._momentumInputs
+                     + self._viscosityInputs + self._momentumInputs + self._surfaceInputs
                      + [d['accelerations'], int(self.trackEnergy), budget['accelerationParts']])
         self._maxima.zero_()
         self._launch(fluidMaxima, [d['velocities64'], d['accelerations'], d['fluid'], self._maxima])
@@ -2623,14 +2802,15 @@ class PairSums:
 
         return float(maxima[0]), float(maxima[1])
 
-    def residentIntegrate(self, timeStep: float, paddleWall: dict | None = None) -> None:
+    def residentIntegrate(self, timeStep: float, paddleWall: dict | None = None, bodyStates: list | None = None) -> None:
 
         '''
 
         The second half of a device step: kick the fluid velocity, advance every density with the
         kicked velocity, drift the fluid with the XSPH transport velocity, damp it in the zones
-        `setDamping` set, place the paddle at the step's end (`movePaddle`, given `paddleWall`), and
-        enforce the boundary set by `setBoundary`.
+        `setDamping` set, place the paddle at the step's end (`movePaddle`, given `paddleWall`) and
+        the towed bodies (`moveBodies`, given `bodyStates`), and enforce the boundary set by
+        `setBoundary`.
 
         '''
 
@@ -2664,11 +2844,13 @@ class PairSums:
                              d['velocityChanges'] if shifting else d['vector'], 1 if shifting else 0,
                              d['densities64'], d['fluid'], timeStep, self.period, tracked, d['masses'],
                              wp.vec3d(*g)] + self._energyInputs + [budget['energies']])
-        for startX, span, rate in self._dampers:
-            self._launch(dampHorizontal, [d['positions'], d['velocities64'], d['fluid'], self.dimensions - 1, startX, span,
-                                          rate, timeStep])
+        for startX, span, rate, axis in self._dampers:
+            self._launch(dampHorizontal, [d['positions'], d['velocities64'], d['fluid'], self.dimensions - 1, axis, startX,
+                                          span, rate, timeStep])
         if paddleWall is not None:
             self.movePaddle(paddleWall)
+        if bodyStates:
+            self.moveBodies(bodyStates)
         self.enforceBoundary()
 
     def enforceBoundary(self) -> None:

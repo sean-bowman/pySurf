@@ -1,0 +1,86 @@
+{
+ "figures5a6a": [
+  {
+   "gauge": "x0",
+   "ratio": 0.069,
+   "integrated": 0.9990457238010718,
+   "digitized": 1.0,
+   "difference": -0.0009542761989281834
+  },
+  {
+   "gauge": "x0",
+   "ratio": 0.39,
+   "integrated": 0.8876934153820927,
+   "digitized": 0.9,
+   "difference": -0.013673982908785964
+  },
+  {
+   "gauge": "x0",
+   "ratio": 8.7,
+   "integrated": 0.12069999265409236,
+   "digitized": 0.124,
+   "difference": -0.02661296246699707
+  },
+  {
+   "gauge": "xb",
+   "ratio": 0.069,
+   "integrated": 0.49999927884821116,
+   "digitized": 0.495,
+   "difference": 0.010099553228709368
+  },
+  {
+   "gauge": "xb",
+   "ratio": 0.39,
+   "integrated": 0.4928237818524364,
+   "digitized": 0.484,
+   "difference": 0.018230954240571196
+  },
+  {
+   "gauge": "xb",
+   "ratio": 6.0,
+   "integrated": 0.15254362591342685,
+   "digitized": 0.144,
+   "difference": 0.05933073550990886
+  },
+  {
+   "gauge": "xb",
+   "ratio": 8.7,
+   "integrated": 0.11201004506455098,
+   "digitized": 0.116,
+   "difference": -0.03439616323662953
+  },
+  {
+   "gauge": "xb",
+   "ratio": 15.0,
+   "integrated": 0.06905420030473969,
+   "digitized": 0.0694,
+   "difference": -0.004982704542655814
+  }
+ ],
+ "figure7a": {
+  "impulsive": {
+   "x0": 0.9990457238010718,
+   "xb": 0.49999927884821116,
+   "digitized": {
+    "x0": 0.958,
+    "xb": 0.483
+   }
+  },
+  "transitional": {
+   "x0": 0.8876934153820927,
+   "xb": 0.4928237818524364,
+   "digitized": {
+    "x0": 0.871,
+    "xb": 0.469
+   }
+  },
+  "creeping": {
+   "x0": 0.12069999265409236,
+   "xb": 0.11201004506455098,
+   "digitized": {
+    "x0": 0.112,
+    "xb": 0.105
+   }
+  }
+ }
+}

@@ -15,7 +15,9 @@ Each step:
     1. Pair every particle with its neighbors inside the kernel support (`pysurf.sphNeighbors`)
     2. Every `densityFilterInterval` steps, reset the fluid density with a Shepard filter
     3. Pressure from the Tait equation of state, negative pressure clamped to zero; with
-       `wallPressure = 'extrapolated'` the boundary takes its pressure from the fluid around it
+       `wallPressure = 'extrapolated'` the boundary takes its pressure from the fluid around it.
+       Under a pressure on the surface (`attachSurfacePressure`, `pysurf.surfacePressure`) the
+       clamp sits at that pressure, and the pressure gradient below is taken over it
     4. Acceleration from the symmetric pressure gradient, Monaghan's artificial viscosity and
        gravity; with `viscosityLimiter` the viscosity sees each pair's velocity difference less
        its linear part; with `momentumCorrection` the pressure gradient takes the kernel gradient
@@ -256,6 +258,7 @@ from pysurf.sphKernels import SphKernel, createKernel
 from pysurf.sphNeighbors import neighborPairs
 from pysurf.sphParticles import ParticleSystem
 from pysurf.sphRefinement import MergeResult, mergeParticles, splitParticles
+from pysurf.surfacePressure import endWidth, stretchMasses
 
 # Tait exponent: 7 is the standard value for water
 taitExponent: float = 7.0
@@ -1247,7 +1250,7 @@ def shepardDensity(masses, densities: np.ndarray, i: np.ndarray, j: np.ndarray, 
 
 def extrapolatedWallPressure(densities: np.ndarray, pressures: np.ndarray, i: np.ndarray, j: np.ndarray,
                              separation: np.ndarray, kernelValues: np.ndarray, isFluid: np.ndarray,
-                             gravity: np.ndarray) -> np.ndarray:
+                             gravity: np.ndarray, floor: np.ndarray | None = None) -> np.ndarray:
 
     '''
 
@@ -1279,6 +1282,9 @@ def extrapolatedWallPressure(densities: np.ndarray, pressures: np.ndarray, i: np
         Fluid mask, shape (N,)
     gravity : np.ndarray
         Body acceleration less the wall's own acceleration, shape (dim,) [m/s^2]
+    floor : np.ndarray, optional
+        The pressure on the surface above each particle, shape (N,) [Pa], which takes zero's place as
+        the least a wall carries (`pysurf.surfacePressure`)
 
     Returns:
     --------
@@ -1304,7 +1310,7 @@ def extrapolatedWallPressure(densities: np.ndarray, pressures: np.ndarray, i: np
     boundary = ~isFluid
     reached = boundary & (weight > 0.0)
     result[boundary] = 0.0
-    result[reached] = np.maximum(total[reached] / weight[reached], 0.0)
+    result[reached] = np.maximum(total[reached] / weight[reached], 0.0 if floor is None else floor[reached])
 
     return result
 
@@ -1530,7 +1536,7 @@ def closureViscosity(relativeVelocity: np.ndarray, separation: np.ndarray, dista
 
 def pairAccelerations(masses: np.ndarray, densities: np.ndarray, pressures: np.ndarray, i: np.ndarray,
                       j: np.ndarray, kernelGradients: np.ndarray, viscosity: np.ndarray,
-                      count: int, momentum: tuple | None = None) -> np.ndarray:
+                      count: int, momentum: tuple | None = None, above: np.ndarray | None = None) -> np.ndarray:
 
     '''
 
@@ -1558,6 +1564,9 @@ def pairAccelerations(masses: np.ndarray, densities: np.ndarray, pressures: np.n
         Number of particles
     momentum : tuple | None
         (form, matrices, sums) for the corrected forms; None for the uncorrected one
+    above : np.ndarray | None
+        The pressure on the surface above each particle, shape (N,) [Pa], which each particle takes off
+        both pressures of its pairs (`pysurf.surfacePressure`), uncorrected form only; None for none
 
     '''
 
@@ -1578,6 +1587,13 @@ def pairAccelerations(masses: np.ndarray, densities: np.ndarray, pressures: np.n
     accelerations = np.zeros((count, kernelGradients.shape[1]))
     scatterAdd(accelerations, i, np.reshape(_pairMass(masses, j), (-1, 1)) * force)
     scatterAdd(accelerations, j, -np.reshape(_pairMass(masses, i), (-1, 1)) * force)
+    if above is not None:
+        if momentum is not None:
+            raise ValueError('A pressure on the surface goes with the uncorrected pressure gradient.')
+        # Each particle's own P_i over both members of the pair, so the two sides are summed apart
+        weights = (1.0 / densities[i]**2 + 1.0 / densities[j]**2)[:, None] * kernelGradients
+        scatterAdd(accelerations, i, np.reshape(above[i] * _pairMass(masses, j), (-1, 1)) * weights)
+        scatterAdd(accelerations, j, -np.reshape(above[j] * _pairMass(masses, i), (-1, 1)) * weights)
 
     return accelerations
 
@@ -1661,7 +1677,8 @@ class WcsphSolver:
 
     Boundary particles take part in density and pressure but are never integrated; a wave maker
     may move them between steps by writing their positions and velocities directly, and a paddle
-    attached with `attachPaddle` is placed within each step.
+    attached with `attachPaddle` and bodies attached with `attachBody` are placed within each step.
+    The surface is at p = 0, or under the pressure `attachSurfacePressure` puts on it.
 
     Parameters:
     -----------
@@ -1680,7 +1697,12 @@ class WcsphSolver:
         self._kernel = kernel or createKernel(config.kernelType, config.dimensions)
         self._boundary = boundary
         self._paddle = None                                            # a `waveMakers.Paddle` driving the offshore wall
+        self._bodies: list = []                                        # `waveMakers.TowedBody`s
         self._damping: list = []                                       # `waveMakers.DampingZone`s
+        self._surface = None                                           # the pressure on the surface (`surfacePressure`)
+        self._surfaceNodes: np.ndarray | None = None                   # [m], where each step reads it
+        self._surfaceValues: np.ndarray | None = None                  # [Pa], this step's
+        self._stretches = np.zeros((0, 3))                             # [m], (start, end, step width) it wants weighed
 
         self._particles: ParticleSystem | None = None
         self._time: float = 0.0
@@ -1831,15 +1853,36 @@ class WcsphSolver:
 
     def _pressure(self, densities: np.ndarray, isFluid: np.ndarray) -> np.ndarray:
 
-        '''Tait pressure, clamped at zero on the boundary and, unless `negativePressure`, in the fluid [Pa].'''
+        '''
+
+        Tait pressure, held at zero or over on the boundary and, unless `negativePressure`, in the fluid
+        [Pa]; under a pressure on the surface, at that pressure or over.
+
+        '''
 
         config = self._config
+        above = self._pressureAbove()
         pressures = taitEquationOfState(densities, config.referenceDensity, self._speedOfSound,
-                                        clampNegative = not config.negativePressure)
-        if config.negativePressure:
+                                        clampNegative = not config.negativePressure and above is None)
+        if above is not None:
+            held = ~isFluid if config.negativePressure else slice(None)
+            pressures[held] = np.maximum(pressures[held], above[held])
+        elif config.negativePressure:
             pressures[~isFluid] = np.maximum(pressures[~isFluid], 0.0)
 
         return pressures
+
+    def _pressureAbove(self) -> np.ndarray | None:
+        '''This step's pressure on the surface above each particle, shape (N,) [Pa]; None with none attached.'''
+        if self._surfaceValues is None:
+            return None
+        return np.interp(self._particles.positions[:, 0], self._surfaceNodes, self._surfaceValues)
+
+    def _readSurfacePressure(self) -> None:
+        '''Take the pressure on the surface at the step's start, for the host's sums and the device's.'''
+        self._surfaceValues = np.array(self._surface.pressure(self._surfaceNodes, self._time), dtype = float)
+        if self._gpu is not None:
+            self._gpu.setSurfacePressure(self._surfaceValues, self._surfaceNodes[0], self._config.particleSpacing)
 
     def _computeRates(self) -> None:
 
@@ -1855,7 +1898,8 @@ class WcsphSolver:
                                                      config.referenceDensity, self._speedOfSound)
             else:
                 p.pressures = extrapolatedWallPressure(p.densities, p.pressures, *self._pairs, self._separation,
-                                                       self._kernelValues, p.isFluid, np.asarray(config.gravity))
+                                                       self._kernelValues, p.isFluid, np.asarray(config.gravity),
+                                                       self._pressureAbove())
             # The boundary carries the density of its pressure, which the pressure term divides by
             p.densities[boundary] = taitDensity(p.pressures[boundary], config.referenceDensity, self._speedOfSound)
         if self._gpu is not None:
@@ -1914,7 +1958,7 @@ class WcsphSolver:
                                           self._kernelValues, selfValues, p.isFluid, config.momentumCorrection,
                                           atWalls = config.momentumCorrectionAtWalls))
         accelerations = pairAccelerations(self._masses, p.densities, p.pressures, i, j, gradients,
-                                          viscosity, p.nParticles, momentum)
+                                          viscosity, p.nParticles, momentum, self._pressureAbove())
         if self._semiAnalytical:
             accelerations = self._semiAnalyticalAccelerations(accelerations, gradients, viscosity)
         accelerations[p.isFluid] += np.asarray(config.gravity)
@@ -2307,6 +2351,11 @@ class WcsphSolver:
 
         if paddle is not None and paddle.time != self._time:
             paddle.place(p, self._time)
+        for body in self._bodies:
+            if body.time != self._time:
+                body.place(p, self._time)
+        if self._surface is not None:
+            self._readSurfacePressure()
         self._updatePairs()
         if config.densityFilterInterval and self._step > 0 and self._step % config.densityFilterInterval == 0:
             startEnergy = self.elasticEnergy if energy is not None else 0.0
@@ -2327,6 +2376,8 @@ class WcsphSolver:
             zone.damp(p, self._dt)
         if paddle is not None:
             paddle.place(p, self._time + self._dt)
+        for body in self._bodies:
+            body.place(p, self._time + self._dt)
         if self._boundary is not None:
             startEnergy = self._fluidEnergy() if energy is not None else 0.0
             self._boundary.enforce(p)
@@ -2335,6 +2386,9 @@ class WcsphSolver:
 
         self._time += self._dt
         self._step += 1
+        if len(self._stretches):
+            self._surface.stepped(self._time, self._dt, stretchMasses(p.positions[p.isFluid, 0], p.masses[p.isFluid],
+                                                                      self._stretches))
 
         return self.currentState
 
@@ -2347,7 +2401,9 @@ class WcsphSolver:
         On the GPU backend, with a boundary the device can enforce (`sphGpu.PairSums.canEnforce`),
         every step runs on the device: the state goes up once, the steps run there, and the state
         comes back once, so the particle arrays hold the state at `untilTime` and nothing between.
-        A paddle (`attachPaddle`) moves on the device at every step. Anything else that changes the
+        A paddle (`attachPaddle`) and towed bodies (`attachBody`) move on the device at every step,
+        and a pressure on the surface (`attachSurfacePressure`) is read at every step's start.
+        Anything else that changes the
         particles between steps (a wall moved from the host, particles added) needs `step`; a
         piston (`BedBoundary.movePiston`) holds its position and speed through the call. Otherwise
         this is `step` in a loop.
@@ -2375,31 +2431,44 @@ class WcsphSolver:
         gpu.setPhysics(config.referenceDensity, self._speedOfSound, config.alphaViscosity,
                        config.boundaryViscosityFactor, np.asarray(config.gravity, dtype = float), config.xsphEpsilon,
                        config.densityFloor * config.referenceDensity)
-        paddle = self._paddle
+        paddle, bodies = self._paddle, self._bodies
         if paddle is not None and paddle.time != self._time:
             paddle.place(p, self._time)
+        for body in bodies:
+            if body.time != self._time:
+                body.place(p, self._time)
         gpu.push(p)
         gpu.setBoundary(self._boundary, p)
         gpu.setDamping(self._damping)
         if paddle is not None:
             gpu.setPaddle(paddle.indices, paddle.restPositions, paddle.turning, (paddle.hingeX, paddle.hingeZ))
+        gpu.setBodies([(body.indices, body.restPositions, body.axis) for body in bodies])
+        if len(self._stretches):
+            gpu.setStretches(self._stretches, self._stretchUnit(p))
         interval = config.densityFilterInterval
         while self._time < untilTime and (lastStep is None or self._step < lastStep):
+            if self._surface is not None:
+                self._readSurfacePressure()
             maxSpeed, maxAcceleration = gpu.residentRates(bool(interval) and self._step > 0 and self._step % interval == 0)
             self._dt = cflTimeStep(self.shortestLength, self._speedOfSound, maxSpeed, maxAcceleration,
                                    config.cflNumber, config.maxTimeStep)
             if paddle is not None and paddle.absorbing:
                 paddle.absorb(self._time, self._dt, gpu.columnMass(paddle.wallState(self._time), paddle.knotSpacing,
                                                                   paddle.massUnit, paddle.columnBits))
-            gpu.residentIntegrate(self._dt, paddle.wallState(self._time + self._dt) if paddle is not None else None)
+            gpu.residentIntegrate(self._dt, paddle.wallState(self._time + self._dt) if paddle is not None else None,
+                                  [body.state(self._time + self._dt) for body in bodies])
             self._time += self._dt
             self._step += 1
+            if len(self._stretches):
+                self._surface.stepped(self._time, self._dt, gpu.stretchMasses())
         if self._energy is not None:
             for name, value in zip(deviceTerms, gpu.energySums()):
                 self._energy[name] += value
         gpu.pull(p)
         if paddle is not None:
             paddle.markPlaced(self._time)
+        for body in bodies:
+            body.markPlaced(self._time)
 
         return self.currentState
 
@@ -2425,6 +2494,81 @@ class WcsphSolver:
             raise ValueError("The paddle drives another boundary than the solver's.")
         self._paddle = paddle
 
+    def attachBody(self, body) -> None:
+
+        '''
+
+        Tow a body of boundary particles along the channel, or lift it (`waveMakers.TowedBody`): every
+        step, from the host or on the device, places it where its tow puts it at the step's end, before
+        the boundary is enforced. Bodies add to any attached before. Attach after `initialize` or
+        `restore`; a checkpoint does not hold them, and a body's place depends only on the time, so
+        attach them again after a restore.
+
+        Raises:
+        -------
+        ValueError : If one of the body's particles is fluid in the solver's particles.
+
+        '''
+
+        if self._particles is not None and np.any(self._particles.isFluid[body.indices]):
+            raise ValueError("The body's particles must be boundary particles of the solver's.")
+        self._bodies.append(body)
+
+    def attachSurfacePressure(self, source) -> None:
+
+        '''
+
+        Put a pressure on the water's surface (`pysurf.surfacePressure`), from the host or on the device.
+        Each step reads `source.pressure(x, time)` at the step's start, at nodes a particle spacing apart
+        along the domain, linear between them, and holds it through the step; a source with `stretches`
+        is told the water's mass in each at the step's end. It replaces any attached before; None takes it
+        off. Attach after `initialize` or `restore`; a checkpoint does not hold it.
+
+        Parameters:
+        -----------
+        source : object | None
+            `surfacePressure.PrescribedPressure`, `particleGenerator.ParticleGenerator`, or any object
+            with their `pressure`, `stretches` and `stepped`
+
+        Raises:
+        -------
+        ValueError : On the compiled backend; with the energy budget on, whose terms do not hold the
+            pressure's work; with the semi-analytical walls or a momentum correction, whose sums do not
+            take it.
+
+        '''
+
+        config = self._config
+        if source is None:
+            self._surface, self._surfaceNodes, self._surfaceValues, self._stretches = None, None, None, np.zeros((0, 3))
+            if self._gpu is not None:
+                self._gpu.setSurfacePressure(None)
+            return
+        if self._compiled or self._semiAnalytical or config.momentumCorrection != 'none':
+            raise ValueError('A pressure on the surface runs on the numpy or gpu backend, with particle walls and the '
+                             'uncorrected pressure gradient.')
+        if self._energy is not None:
+            raise ValueError("The energy budget does not hold the surface pressure's work; stop it first.")
+        low, high = float(config.domainMin[0]), float(config.domainMax[0])
+        self._surface = source
+        self._surfaceNodes = low + config.particleSpacing * np.arange(math.ceil((high - low) / config.particleSpacing) + 1)
+        self._stretches = np.array([(start, end, endWidth * config.particleSpacing) for start, end in source.stretches],
+                                   dtype = float).reshape(-1, 3)
+
+    def weighStretches(self) -> np.ndarray:
+        '''The water's mass in each stretch the attached pressure asks for, as its steps read it [kg], or [kg/m] in 2D.'''
+        p = self._particles
+        if self._gpu is None or not self._gpu.canEnforce(self._boundary):
+            return stretchMasses(p.positions[p.isFluid, 0], p.masses[p.isFluid], self._stretches)
+        self._gpu.update(p.positions, p.masses, p.isFluid, p.lengths)
+        self._gpu.setStretches(self._stretches, self._stretchUnit(p))
+        return self._gpu.stretchMasses()
+
+    @staticmethod
+    def _stretchUnit(particles: ParticleSystem) -> float:
+        '''The unit the device sums the stretches in [kg]: 2^-62 of twice the fluid's mass, so no sum can overflow.'''
+        return 2.0 * float(np.sum(particles.masses[particles.isFluid])) / 2.0**62
+
     def attachDamping(self, *zones) -> None:
 
         '''
@@ -2435,12 +2579,15 @@ class WcsphSolver:
 
         Raises:
         -------
-        ValueError : With the energy budget on, which does not hold what the zones take out.
+        ValueError : With the energy budget on, which does not hold what the zones take out; or for a
+            zone across the channel (axis 1) in 2D, where that axis is the vertical.
 
         '''
 
         if zones and self._energy is not None:
             raise ValueError("The energy budget does not hold a damping zone's loss; stop it first.")
+        if any(getattr(zone, 'axis', 0) >= self._config.dimensions - 1 for zone in zones):
+            raise ValueError('A damping zone across the channel needs a 3D solver.')
         self._damping = list(zones)
 
     def refine(self, mask: np.ndarray, lengthRatio: float = 1.0) -> int:
@@ -2603,6 +2750,8 @@ class WcsphSolver:
             raise ValueError("The energy budget splits the particle walls' terms; wallModel is 'semiAnalytical'.")
         if enabled and self._damping:
             raise ValueError("The energy budget does not hold a damping zone's loss; detach the zones first.")
+        if enabled and self._surface is not None:
+            raise ValueError("The energy budget does not hold the surface pressure's work; detach it first.")
         self._energy = zeroBudget() if enabled else None
         if self._gpu is not None:
             self._gpu.setEnergyBudget(enabled)

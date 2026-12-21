@@ -1,0 +1,115 @@
+{
+ "date": "2026-12-18",
+ "chokedBlowdown": [
+  {
+   "index": 1.0,
+   "tau": 5.077916837772833,
+   "chokedTime": 4.932243913933655,
+   "endPressureRatio": 1.894768677708804,
+   "error": 3.046163321585027e-11,
+   "criterion": 1e-06,
+   "passes": true
+  },
+  {
+   "index": 1.4,
+   "tau": 5.077916837772833,
+   "chokedTime": 3.7791661401895102,
+   "endPressureRatio": 1.8946468127407314,
+   "error": 6.262856899752478e-11,
+   "criterion": 1e-06,
+   "passes": true
+  }
+ ],
+ "subsonicBlowdown": {
+  "endTime": 0.9628449901078033,
+  "error": 4.298433977646378e-11,
+  "criterion": 1e-06,
+  "incompressibleDeviation": -5.3572863589868014e-05,
+  "incompressibleCriterion": 0.0001,
+  "chokeContinuity": 2.220446049250313e-16,
+  "chokeCriterion": 1e-12,
+  "passes": true
+ },
+ "fanCharge": [
+  {
+   "index": 1.0,
+   "tau": 0.4934616333580064,
+   "endTime": 2.467308166790032,
+   "endRise": 4966.310265179665,
+   "error": 6.105528882471845e-11,
+   "criterion": 1e-06,
+   "passes": true
+  },
+  {
+   "index": 1.4,
+   "tau": 0.4934616333580064,
+   "endTime": 1.3646845650722788,
+   "endRise": 4900.00000015898,
+   "error": 1.747888745740056e-10,
+   "criterion": 1e-06,
+   "passes": true
+  }
+ ],
+ "waterColumn": [
+  {
+   "index": 1.0,
+   "peakPressureRise": 33775.0,
+   "error": 2.220446049250313e-16,
+   "criterion": 1e-09,
+   "passes": true
+  },
+  {
+   "index": 1.4,
+   "peakPressureRise": 50251.14014978154,
+   "error": 4.440892098500626e-16,
+   "criterion": 1e-09,
+   "passes": true
+  }
+ ],
+ "firingMass": {
+  "error": 1.3921085653166847e-14,
+  "criterion": 1e-09,
+  "passes": true,
+  "totalMass": 906.4838261539383,
+  "reading": {
+   "plenumRiseBeforeFiring": 11844.8613166898,
+   "plenumRiseRangeFiring": [
+    7559.10567021594,
+    11993.947079156409
+   ],
+   "chamberPeakRise": [
+    10731.248785509335,
+    8833.312647299696,
+    9267.327029131964,
+    11395.750257669511
+   ],
+   "chamberLowest": [
+    -1.3096723705530167e-10,
+    -7.894996087998152e-07,
+    -3.489549271762371e-08,
+    -7.382186595350504e-08
+   ],
+   "inletPeakFlow": [
+    68.25461203187524,
+    59.09705721138753,
+    53.327165925222886,
+    51.82398995692198
+   ],
+   "exhaustPeakFlow": [
+    85.29196287689027,
+    83.63752155223389,
+    88.06756522135764,
+    101.70185407906884
+   ],
+   "exhaustPeakInflow": [
+    6.149797164105745e-10,
+    3.7072343926821454e-06,
+    1.6385792888361753e-07,
+    3.466435668167605e-07
+   ],
+   "fanMeanPower": 88177.32764992127,
+   "fanEnergy": 1763546.5529984254
+  }
+ },
+ "allPass": true
+}

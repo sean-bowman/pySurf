@@ -51,6 +51,18 @@ being simply connected, which a single-boundary potential flow cannot represent.
 `pysurf.OverturningWave` ends its run there, and records the breaking point as Grilli et al. (1997)
 define it, the instant the front face first turns vertical.
 
+Three generators drive the water through its boundary (`BemSolver.applyPressure`, `moveBed`,
+`attachPiston`). A pressure on the free surface enters the dynamic condition as -p / rho, and its
+work on the water is integrated with each step's Runge-Kutta weights. A moving bed or left wall
+enters the boundary solution as given flux, V . n at the two ends of each element, so the flux may
+jump at a corner of the bed; two bed nodes at one place make such a corner with no face between them
+(a block's edge before it stands out of the bed), sharing one potential. Each stage of a step sees
+the boundary where it stands at that stage's time. A piston's wall carries the surface's end node
+with it; the bed behind the bed's start is taken flat. An absorbing piston corrects its signal's
+speed by -sqrt(g / d) (eta - eta_target) (Schäffer and Klopman 2000), eta read at the surface's end
+node on the face and eta_target the surface the signal makes there by linear theory; its face's
+place is integrated with the surface.
+
 References:
 -----------
 Longuet-Higgins, M.S. & Cokelet, E.D. (1976) -- The deformation of steep surface waves on water I.
@@ -61,6 +73,8 @@ Grilli, S.T., Svendsen, I.A. & Subramanya, R. (1997) -- Breaking criterion and c
     solitary waves on slopes, J. Waterway, Port, Coastal, Ocean Eng. 123(3), 102-112.
 Guyenne, P. & Grilli, S.T. (2006) -- Numerical study of three-dimensional overturning waves in
     shallow water, J. Fluid Mech. 547, 361-388.
+Schäffer, H.A. & Klopman, G. (2000) -- Review of multidirectional active wave absorption methods,
+    J. Waterway, Port, Coastal, Ocean Eng. 126(2), 88-97.
 
 ----------------------------------------------------------------------
                             Validation status
@@ -78,6 +92,56 @@ pressure on the flat surface, to 1.5e-4 of rho u^2. The five-point smoothing sen
 sawtooth to zero and leaves a cubic as it is; recording its passes (`trackSmoothing`) leaves the
 steps unchanged bit for bit, and a pass takes from a smooth standing wave no more than twice
 1 - H^2, H the formula's response at its wavenumber (4.8e-6 at 40 nodes a half wavelength).
+
+tests/testBemGenerators.py checks the generators against exact solutions set before the runs
+(particle methods roadmap, item 22a). A uniform pressure on still water moves no node by 1e-12 m
+and leaves the surface flux under 1e-10 m/s. The standing mode cos(kx), forced by
+p = P cos(kx) sin(Omega t) at Omega = omega_0 / 2, follows the forced linear oscillator within 0.13
+percent of its amplitude over three forcing periods at 160 nodes a wavelength, and the energy over
+still water matches the pressure's integrated work within 3.9e-7 of the energy. A whole bed rising
+uniformly lifts the surface flat within 1e-8 m, a step landing where the motion stops. A block
+rising in the bed (`waveMakers.BlockBedMotion`) fails the volume check as set, 1e-6 of b zeta_0: the
+water above still water drifts from the block's b zeta by 6.0e-5 of b zeta_0 at a surface spacing
+of d/10 and 1.6e-5 at d/20, second order, the flux balance of linear elements. Validated against
+closed-form linear theory: a piston's progressive wave at H/d = 0.01 stands at Biesel's H/S within
+-0.06, -0.28 and -0.44 percent at kd = 0.5, 1 and 2 (band 2 percent), read by least squares over a
+wavelength of gauges from 3 d out.
+
+The moving bed fails its validation as set against Hammack's (1973) rising block
+(validation/bemGenerators, 2026-12-14): at b/h = 12.2 with his exponential motion, the surface at
+zeta_0/h = 0.01 matches his linear theory (eq. 22) within 0.002 zeta_0 at the peak and 0.005 zeta_0
+rms at the wall and the block's edge; against his measurements, six of eight leading-wave peaks lie
+within 10 percent (at the wall +4.3, +2.1 and -2.4 percent; downstream +4.5 and +4.2), and the two
+at the block's edge do not (-12.7 percent for the impulsive motion at zeta_0/h = 0.2, +10.1 for the
+transitional at 0.1). Halving the surface spacing moves the peaks by under 0.1 percent.
+
+The absorbing piston fails as set against linear absorption theory, at one spectral line in each of
+two cases (validation/bemGenerators/absorbingPiston.py, 2026-12-18). Packets of crest 0.005 d
+against it send back |R(kd)| within 0.0009, 0.0013 and 0.0022 of the closed form over their own
+lines at k_0 d = 0.5, 1 and 2 (band 0.01). The k_0 d = 2 packet also reads a line at kd = 10, where
+the gauges cannot separate the two directions, 0.593 off; halving the spacing drops that line and
+reads within 0.0007. Against the piston held still |R| is within 0.0051 and 0.0057 of 1 at k_0 d = 1
+and 2, and 0.0115 at 0.5, an error that halves with the packet's height. With absorption on, regular
+waves of H/d = 0.01 stand within -0.08, -0.31 and -0.40 percent of Biesel's H/S at kd = 0.5, 1 and 2
+(band 2 percent); in a closed resonant tank the wave leaving the piston is 0.9803 and 0.9441 of its
+target against 0.9813 and 0.9449 in theory (band 0.02); and a NewWave group of linear crest 0.005 d,
+in a tank long enough to keep the far wall's reflection from the focus, focuses within +0.27 percent
+of its crest and 0.0018 T_p of its time (bands 2 percent and 0.05 T_p).
+
+A pressure moving over the surface (`waveMakers.MovingPressure`) is validated against exact linear
+theory and the hydraulic limit (validation/bemGenerators/movingPressure.py, 2026-12-19). At
+P = 1e-4 rho g h the surface over the whole closed tank stands within 1.26, 0.68 and 0.66 percent,
+rms, of the exact transient at F = 0.6, 1 and 1.3, its highest crest within 0.51 percent, and the
+lee wave at F = 0.6 within 0.08 percent of its closed-form amplitude (bands 2 percent). Under a
+patch 60 h long at P = 0.1 rho g h the level is within 0.79 percent of the nonlinear closed form at
+F = 1.5 and 0.41 percent at F = 0.5; a first run at F = 0.5 failed (2.42 percent) in a tank short
+enough for its wall's reflection to reach the patch. The cross-check against Wu's (1987) forced KdV
+theory at F = 1 fails as set at P = 0.1 (period -13.5 percent, first soliton +30 percent, band 10
+percent); both departures halve at P = 0.05, and half the spacing moves the soliton by 0.8 percent.
+The shed solitons travel within 0.03 percent of the exact solitary wave's speed at their height, a
+reading chosen after the runs. The energy fails as set against the pressure's work in the soliton
+runs (0.4 to 2.0 percent against 0.1) and passes in the others (within 5.3e-4).
+
 tests/testValidationOverturning.py runs a
 solitary wave on a 1:35 slope against Grilli et al. (1997); the results are in
 `pysurf.OverturningWave`.
@@ -191,9 +255,14 @@ class BoundarySolution:
     elementA, elementB : np.ndarray
         Start and end node of each element, indices into `nodes`
     potential, flux : np.ndarray
-        phi [m^2/s] and dphi/dn [m/s] at every boundary node
+        phi [m^2/s] and dphi/dn [m/s] at every boundary node; the flux is the free surface's, zero
+        on the bed and walls
     surfacePotential : np.ndarray
         phi at the free-surface nodes, left to right [m^2/s]
+    knownFluxStart, knownFluxEnd : np.ndarray | None
+        With a moving bed or wall, dphi/dn at the start and end of every element where it is given,
+        the boundary's own normal velocity there, zero on the free surface's elements [m/s]; held per
+        element end because it jumps at the bed's corners
 
     '''
 
@@ -205,20 +274,59 @@ class BoundarySolution:
     potential: np.ndarray | None = None
     flux: np.ndarray | None = None
     surfacePotential: np.ndarray | None = None
+    knownFluxStart: np.ndarray | None = None
+    knownFluxEnd: np.ndarray | None = None
 
-def solveBoundary(surface: np.ndarray, potential: np.ndarray, bed: np.ndarray, wallSpacing: float) -> BoundarySolution:
+def boundaryFlux(nodes: np.ndarray, elementA: np.ndarray, elementB: np.ndarray,
+                 velocity: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+
+    '''
+
+    The normal velocity a moving boundary gives the water at the two ends of each element,
+    V . n with V the node's velocity and n the element's outward normal (the tangent turned 90
+    degrees clockwise, counterclockwise boundary), so the flux jumps where the boundary turns a
+    corner: the top of a rising block carries its speed, the block's vertical face none.
+
+    Parameters:
+    -----------
+    nodes : np.ndarray
+        Boundary nodes, shape (N, 2) [m]
+    elementA, elementB : np.ndarray
+        Start and end node of each element
+    velocity : np.ndarray
+        Velocity of each node, shape (N, 2) [m/s]
+
+    Returns:
+    --------
+    tuple : (flux at each element's start, flux at its end) [m/s]
+
+    '''
+
+    segment = nodes[elementB] - nodes[elementA]
+    length = np.hypot(segment[:, 0], segment[:, 1])
+    normal = np.column_stack([segment[:, 1], -segment[:, 0]]) / length[:, None]
+
+    return (np.sum(velocity[elementA] * normal, axis = 1), np.sum(velocity[elementB] * normal, axis = 1))
+
+def solveBoundary(surface: np.ndarray, potential: np.ndarray, bed: np.ndarray, wallSpacing: float,
+                  bedVelocity: np.ndarray | None = None, leftWallSpeed: float = 0.0) -> BoundarySolution:
 
     '''
 
     Solve Laplace's equation in the region between a free surface and a bed closed by vertical walls
-    at both ends: phi given on the surface, zero normal flux on the bed and walls.
+    at both ends: phi given on the surface, the normal flux given on the bed and walls, zero where
+    they stand still.
 
     The boundary runs counterclockwise: along the bed from left to right, up the right wall, back
     along the surface from right to left, and down the left wall. Each corner appears once in each
     of the two boundaries it joins. Where the bed meets a wall the two entries share one unknown phi.
     Where the surface meets a wall, phi is the surface's on both sides and the wall side's flux is
-    zero, so the only unknown is the surface side's flux, solved for at that point like any other
-    surface node.
+    the wall's own normal velocity, so the only unknown is the surface side's flux, solved for at
+    that point like any other surface node.
+
+    A moving bed or left wall (a piston) enters as given flux, V . n at each element's two ends
+    (`boundaryFlux`), so it may jump at a corner of the bed. The geometry is the one passed in: the
+    caller places the bed's nodes and the left wall where they stand at the instant solved for.
 
     Parameters:
     -----------
@@ -231,6 +339,10 @@ def solveBoundary(surface: np.ndarray, potential: np.ndarray, bed: np.ndarray, w
         first and last x
     wallSpacing : float
         Target node spacing up the walls [m]
+    bedVelocity : np.ndarray | None
+        Velocity of each bed node, shape (Nb, 2) [m/s]; None for a bed at rest
+    leftWallSpeed : float
+        Horizontal speed of the left wall [m/s], positive into the water
 
     Returns:
     --------
@@ -254,6 +366,13 @@ def solveBoundary(surface: np.ndarray, potential: np.ndarray, bed: np.ndarray, w
     # Element connectivity within each polyline
     offsets = np.cumsum([0] + [len(line) for line in polylines])
     elementA = np.concatenate([np.arange(offsets[i], offsets[i + 1] - 1) for i in range(4)])
+    # Two bed nodes at one place mark a corner where the bed's given flux jumps with no face between
+    # them, as at a block's edge before it stands out of the bed: no element joins the pair, and the
+    # second's collocation is replaced by equal phi
+    bedGap = np.hypot(*np.diff(bed, axis = 0).T)
+    joined = np.flatnonzero(bedGap <= 1e-12 * max(float(np.ptp(bed[:, 0])), 1.0))
+    if joined.size:
+        elementA = elementA[~np.isin(elementA, joined)]
     elementB = elementA + 1
 
     # Entry index ranges
@@ -307,6 +426,23 @@ def solveBoundary(surface: np.ndarray, potential: np.ndarray, bed: np.ndarray, w
     A[rows[onUnknown], ownColumn[onUnknown]] += freeTerm[onUnknown]
     rightHandSide[~onUnknown] -= freeTerm[~onUnknown] * knownPhi[collocationEntries[~onUnknown]]
 
+    # The given flux of a moving bed or wall, element by element: G q moves to the right-hand side
+    knownFluxStart = knownFluxEnd = None
+    if bedVelocity is not None or leftWallSpeed != 0.0:
+        velocity = np.zeros((nEntries, 2))
+        if bedVelocity is not None:
+            velocity[bedEntries] = np.asarray(bedVelocity, dtype = float)
+        velocity[leftEntries, 0] = leftWallSpeed
+        knownFluxStart, knownFluxEnd = boundaryFlux(nodes, elementA, elementB, velocity)
+        onSurface = (elementA >= offsets[2]) & (elementA < offsets[3])
+        knownFluxStart[onSurface] = 0.0
+        knownFluxEnd[onSurface] = 0.0
+        rightHandSide += Ga @ knownFluxStart + Gb @ knownFluxEnd
+    for first in joined:
+        A[first + 1] = 0.0
+        A[first + 1, first + 1], A[first + 1, first] = 1.0, -1.0
+        rightHandSide[first + 1] = 0.0
+
     # NumPy's LAPACK, not SciPy's: the SciPy build here factors this size twenty times slower
     solution = np.linalg.solve(A, rightHandSide)
 
@@ -317,7 +453,8 @@ def solveBoundary(surface: np.ndarray, potential: np.ndarray, bed: np.ndarray, w
 
     return BoundarySolution(normalDerivative = solution[nPhi:][::-1], bedPotential = solution[:nBed], nodes = nodes,
                             elementA = elementA, elementB = elementB, potential = potentialAll, flux = fluxAll,
-                            surfacePotential = np.asarray(potential, dtype = float).copy())
+                            surfacePotential = np.asarray(potential, dtype = float).copy(),
+                            knownFluxStart = knownFluxStart, knownFluxEnd = knownFluxEnd)
 
 def solveNeumann(surface: np.ndarray, surfaceFlux: np.ndarray, bed: np.ndarray, wallSpacing: float) -> BoundarySolution:
 
@@ -1128,11 +1265,35 @@ def surfaceVolume(surface: np.ndarray, stillWaterLevel: float) -> float:
 
     return float(np.sum(height * dx))
 
+class _HeldSignal:
+
+    '''The signal of a piston that only absorbs: it holds the rest place and makes no surface.'''
+
+    def displacement(self, t: float) -> float:
+        return 0.0
+
+    def velocity(self, t: float) -> float:
+        return 0.0
+
+    def faceElevation(self, t: float, distance: float = 0.0) -> float:
+        return 0.0
+
 class BemSolver:
 
     '''
 
     Time stepping of a free surface over a bed between two vertical walls.
+
+    Three generators drive the water through its boundary, each optional: a pressure applied to the
+    free surface (`applyPressure`), which enters the dynamic condition,
+
+        D phi / D t = -g (z - SWL) + |grad(phi)|^2 / 2 - p / rho,
+
+    a bed whose nodes move (`moveBed`), and the left wall moving as a piston (`attachPiston`),
+    which may also absorb the waves that come back to it; the moving bed and wall enter the
+    boundary solution as given flux, their own normal velocity. The pressure's work on the water is
+    kept in `pressureWork`, integrated with the step's own Runge-Kutta weights. With none attached
+    a step is the same, bit for bit, as without them.
 
     Parameters:
     -----------
@@ -1149,6 +1310,7 @@ class BemSolver:
         self.config = config
         self.stillWaterLevel = bathymetry.stillWaterLevel      # [m]
         self.bed = self._bedNodes()
+        self._restBed = self.bed
         self.surface: np.ndarray | None = None
         self.potential: np.ndarray | None = None
         self.time = 0.0                                         # [s]
@@ -1156,6 +1318,12 @@ class BemSolver:
         self.timeStep = 0.0                                     # [s]
         self.velocity: np.ndarray | None = None
         self.smoothingPasses: list[SmoothingPass] | None = None
+        self.surfacePressure = None                             # p(surface nodes, t) [Pa]
+        self.density = constants.freshwaterDensity              # [kg/m^3]
+        self.pressureWork = 0.0                                 # [J/m]
+        self.bedMotion = None                                   # (rest bed, t) -> (nodes, velocities)
+        self.piston = None                                      # displacement(t) [m], velocity(t) [m/s]
+        self.absorption: dict | None = None                     # an absorbing piston's gain [1/s] and return time [s]
 
     # -- Private Helper Methods -- #
     def _bedNodes(self) -> np.ndarray:
@@ -1219,18 +1387,222 @@ class BemSolver:
 
         return spacing
 
-    def _rates(self, surface: np.ndarray, potential: np.ndarray) -> tuple:
+    @property
+    def _boundaryMoves(self) -> bool:
+        '''Whether a moving bed or piston is attached.'''
+        return self.bedMotion is not None or self.piston is not None
 
-        '''Velocity of the surface nodes and the rate of change of their potential.'''
+    def _leftWallX(self, time: float, surface: np.ndarray | None = None) -> float:
 
-        solution = solveBoundary(surface, potential, self.bed, self.config.surfaceSpacing)
-        velocity = surfaceVelocity(surface, potential, solution.normalDerivative)
+        '''
+
+        Where the left wall stands at `time` [m]: the bed's start, or the piston's face. An absorbing
+        piston's face is where the surface's end node stands (on `surface`, else the solver's own),
+        its place integrated with the surface.
+
+        '''
+
+        if self.piston is None:
+            return self.bathymetry.startX
+        surface = self.surface if surface is None else surface
+        if self.absorption is not None and surface is not None:
+            return float(surface[0, 0])
+
+        return self.bathymetry.startX + float(self.piston.displacement(time))
+
+    def _wallSpeed(self, time: float, surface: np.ndarray | None = None) -> float:
+
+        '''
+
+        The piston's speed at `time` [m/s]: its signal's, and for an absorbing piston the correction
+        -G (eta - eta_target) - X_c / tau, eta the surface at the face (the surface's end node, on
+        `surface`, else the solver's own), eta_target the surface the signal makes there by linear
+        theory and X_c the face's place less the signal's displacement (Schäffer and Klopman 2000,
+        eq. 1, with the return of item 18c's `waveMakers.Paddle`).
+
+        '''
+
+        speed = float(self.piston.velocity(time))
+        surface = self.surface if surface is None else surface
+        absorption = self.absorption
+        if absorption is None or surface is None:
+            return speed
+        measured = float(surface[0, 1]) - self.stillWaterLevel
+        target = float(self.piston.faceElevation(time, 0.0))
+        speed -= absorption['gain'] * (measured - target)
+        if absorption['returnTime'] is not None:
+            correction = float(surface[0, 0]) - self.bathymetry.startX - float(self.piston.displacement(time))
+            speed -= correction / absorption['returnTime']
+
+        return speed
+
+    def _boundaryAt(self, time: float, surface: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray | None, float]:
+
+        '''
+
+        The bed's nodes and their velocities at `time` (None for a bed at rest), and the left wall's
+        speed. A piston cuts the bed at its face, or carries it on flat behind the bed's start, with
+        the corner node moving along the bed at the piston's speed. An absorbing piston's face and
+        speed follow the surface (`surface`, else the solver's own).
+
+        '''
+
+        bed, velocity = self._restBed, None
+        if self.bedMotion is not None:
+            bed, velocity = self.bedMotion(self._restBed, time)
+            bed, velocity = np.asarray(bed, dtype = float), np.asarray(velocity, dtype = float)
+        if self.piston is None:
+            return bed, velocity, 0.0
+
+        leftX, speed = self._leftWallX(time, surface), self._wallSpeed(time, surface)
+        if velocity is None:
+            velocity = np.zeros_like(bed)
+        ahead = bed[:, 0] > leftX + 1e-9 * (bed[-1, 0] - bed[0, 0])
+        corner = np.array([[leftX, float(np.interp(leftX, bed[:, 0], bed[:, 1]))]])
+        bed = np.vstack([corner, bed[ahead]])
+        velocity = np.vstack([[[speed, 0.0]], velocity[ahead]])
+
+        return bed, velocity, speed
+
+    def _rates(self, surface: np.ndarray, potential: np.ndarray, time: float = 0.0) -> tuple:
+
+        '''
+
+        Velocity of the surface nodes, the rate of change of their potential, and the power the
+        surface pressure delivers to the water [W/m], -int p dphi/dn ds along the surface.
+
+        '''
+
+        if not self._boundaryMoves:
+            solution = solveBoundary(surface, potential, self.bed, self.config.surfaceSpacing)
+            velocity = surfaceVelocity(surface, potential, solution.normalDerivative)
+        else:
+            bed, bedVelocity, wallSpeed = self._boundaryAt(time, surface)
+            if self.piston is not None and self.absorption is None:
+                surface = surface.copy()
+                surface[0, 0] = self._leftWallX(time)
+            solution = solveBoundary(surface, potential, bed, self.config.surfaceSpacing, bedVelocity, wallSpeed)
+            velocity = surfaceVelocity(surface, potential, solution.normalDerivative)
+            velocity[0, 0] = wallSpeed
         potentialRate = (-self.config.gravity * (surface[:, 1] - self.stillWaterLevel)
                          + 0.5 * np.sum(velocity**2, axis = 1))
 
-        return velocity, potentialRate
+        power = 0.0
+        if self.surfacePressure is not None:
+            pressure = np.asarray(self.surfacePressure(surface, time), dtype = float) * np.ones(len(surface))
+            potentialRate = potentialRate - pressure / self.density
+            work = pressure * solution.normalDerivative
+            power = -float(np.sum(0.5 * (work[1:] + work[:-1]) * np.hypot(*np.diff(surface, axis = 0).T)))
+
+        return velocity, potentialRate, power
 
     # -- Public Methods -- #
+    def applyPressure(self, pressure, density: float = constants.freshwaterDensity) -> None:
+
+        '''
+
+        Apply a pressure to the free surface from here on, gauge, over the atmosphere's.
+
+        Parameters:
+        -----------
+        pressure : Callable
+            p(surface, t): the pressure at the surface nodes, shape (N, 2) [m], at time t [s];
+            returns shape (N,) or a scalar [Pa]
+        density : float
+            Water density, which turns the pressure into the dynamic condition's term [kg/m^3]
+
+        '''
+
+        self.surfacePressure = pressure
+        self.density = float(density)
+
+    def moveBed(self, motion) -> None:
+
+        '''
+
+        Move the bed from here on.
+
+        Parameters:
+        -----------
+        motion : Callable
+            (rest bed, t) -> (nodes, velocities): the bed's nodes at time t [s] from the left wall to
+            the right, shape (Nb, 2) [m], and their velocities [m/s], given the bed's nodes at rest
+            (`bed` as built). The ends stay at the walls' x; the nodes may differ in number from the
+            rest bed's, as where a block's face grows out of the bed.
+
+        Raises:
+        -------
+        ValueError : While smoothing passes are tracked, whose energy takes the bed at rest.
+
+        '''
+
+        if self.smoothingPasses is not None:
+            raise ValueError('Smoothing passes cannot be tracked with a moving bed.')
+        self.bedMotion = motion
+        self.bed = self._boundaryAt(self.time)[0]
+
+    def attachPiston(self, motion = None, absorbing: bool = False, returnTime: float | None = None) -> None:
+
+        '''
+
+        Move the left wall as a piston from here on, over a bed flat where it travels.
+
+        An absorbing piston also takes in the waves that come back to it (Schäffer and Klopman 2000,
+        eq. 1): its speed is its signal's less G (eta - eta_target), G = sqrt(g / d) with d the depth
+        at the bed's start, eta the surface at the face and eta_target the surface the signal makes
+        there by linear theory, its near field included (`faceElevation`). The surface's end node
+        stands on the face, so eta is read there with no gauge window. The face's place is integrated
+        with the surface, the end node moving at the wall's speed; with a return time tau the
+        correction X_c (the face's place less the signal's displacement) also leaks back at -X_c / tau.
+
+        Parameters:
+        -----------
+        motion : object | None
+            displacement(t) [m] and velocity(t) [m/s] of the wall from the bed's start, positive into
+            the water, such as `waveMakers.LinearPaddleMotion`; for an absorbing piston also
+            faceElevation(t, distance) [m]. None, with `absorbing`, for absorption alone
+        absorbing : bool
+            Correct the signal from the surface at the face
+        returnTime : float | None
+            An absorbing piston's return time tau [s]; None for a correction integrated freely
+
+        Raises:
+        -------
+        ValueError : While smoothing passes are tracked, whose energy takes the walls at rest; if
+            the surface's left end does not stand at the piston's face; for a piston with neither a
+            signal nor absorption, an absorbing piston whose signal has no faceElevation, or a
+            return time that is not positive or on a piston that does not absorb.
+
+        '''
+
+        if self.smoothingPasses is not None:
+            raise ValueError('Smoothing passes cannot be tracked with a piston.')
+        if motion is None and not absorbing:
+            raise ValueError('A piston needs a signal unless it absorbs.')
+        if absorbing and motion is not None and not hasattr(motion, 'faceElevation'):
+            raise ValueError('An absorbing piston needs the surface its signal makes (faceElevation).')
+        if returnTime is not None and not (absorbing and float(returnTime) > 0.0):
+            raise ValueError('A return time must be positive, and only an absorbing piston takes one.')
+        motion = _HeldSignal() if motion is None else motion
+        startX = self.bathymetry.startX
+        if self.surface is not None and not np.isclose(self.surface[0, 0], startX + float(motion.displacement(self.time))):
+            raise ValueError("The free surface's left end must stand at the piston's face.")
+
+        self.piston = motion
+        self.absorption = None
+        if absorbing:
+            depth = self.stillWaterLevel - float(self.bathymetry.elevation(np.array([startX]))[0])
+            self.absorption = {'gain': math.sqrt(self.config.gravity / depth),
+                               'returnTime': None if returnTime is None else float(returnTime)}
+        self.bed = self._boundaryAt(self.time)[0]
+
+    @property
+    def pistonCorrection(self) -> float:
+        '''An absorbing piston's face less its signal's displacement [m]; zero for any other wall.'''
+        if self.absorption is None or self.surface is None:
+            return 0.0
+        return float(self.surface[0, 0]) - self.bathymetry.startX - float(self.piston.displacement(self.time))
+
     def setSurface(self, surface: np.ndarray, potential: np.ndarray, regrid: bool = True) -> None:
 
         '''
@@ -1245,7 +1617,9 @@ class BemSolver:
 
         surface = np.asarray(surface, dtype = float)
         bathymetry = self.bathymetry
-        if not (np.isclose(surface[0, 0], bathymetry.startX) and np.isclose(surface[-1, 0], bathymetry.endX)):
+        # An absorbing piston's face is wherever the surface's end node stands
+        atLeft = self.absorption is not None or np.isclose(surface[0, 0], self._leftWallX(self.time))
+        if not (atLeft and np.isclose(surface[-1, 0], bathymetry.endX)):
             raise ValueError('The free surface must run from the left wall to the right wall.')
 
         potential = np.asarray(potential, dtype = float)
@@ -1294,20 +1668,26 @@ class BemSolver:
 
         '''
 
-        x0, phi0 = self.surface, self.potential
-        k1x, k1p = self._rates(x0, phi0)
+        x0, phi0, t0 = self.surface, self.potential, self.time
+        k1x, k1p, w1 = self._rates(x0, phi0, t0)
         dt = self.stableTimeStep(k1x) if timeStep is None else timeStep
         if maxTimeStep is not None:
             dt = min(dt, maxTimeStep)
-        k2x, k2p = self._rates(x0 + 0.5 * dt * k1x, phi0 + 0.5 * dt * k1p)
-        k3x, k3p = self._rates(x0 + 0.5 * dt * k2x, phi0 + 0.5 * dt * k2p)
-        k4x, k4p = self._rates(x0 + dt * k3x, phi0 + dt * k3p)
+        k2x, k2p, w2 = self._rates(x0 + 0.5 * dt * k1x, phi0 + 0.5 * dt * k1p, t0 + 0.5 * dt)
+        k3x, k3p, w3 = self._rates(x0 + 0.5 * dt * k2x, phi0 + 0.5 * dt * k2p, t0 + 0.5 * dt)
+        k4x, k4p, w4 = self._rates(x0 + dt * k3x, phi0 + dt * k3p, t0 + dt)
 
         surface = x0 + dt / 6.0 * (k1x + 2.0 * k2x + 2.0 * k3x + k4x)
         potential = phi0 + dt / 6.0 * (k1p + 2.0 * k2p + 2.0 * k3p + k4p)
+        wallX = surface[0, 0]                                   # the wall speed's Runge-Kutta integral
         surface[0, 0], surface[-1, 0] = x0[0, 0], x0[-1, 0]
+        if self.piston is not None:
+            surface[0, 0] = wallX if self.absorption is not None else self._leftWallX(t0 + dt)
+        self.pressureWork += dt / 6.0 * (w1 + 2.0 * w2 + 2.0 * w3 + w4)
 
         self.time += dt
+        if self._boundaryMoves:
+            self.bed = self._boundaryAt(self.time, surface)[0]
         self.steps += 1
         self.timeStep = dt
         self.velocity = k1x
@@ -1332,8 +1712,14 @@ class BemSolver:
         Record every smoothing pass from here on in `smoothingPasses`, with the energy and volume
         just before and after it. Each record costs two boundary solutions; the steps are unchanged.
 
+        Raises:
+        -------
+        ValueError : With a moving bed or piston, whose flux the record's energy leaves out.
+
         '''
 
+        if self._boundaryMoves:
+            raise ValueError('Smoothing passes cannot be tracked with a moving bed or piston.')
         self.smoothingPasses = []
 
     def _smoothingPass(self, surface: np.ndarray, potential: np.ndarray, smoothed: np.ndarray,
@@ -1365,10 +1751,18 @@ class BemSolver:
         '''
 
         Kinetic and potential energy per unit width [J/m]: rho / 2 times the boundary integral of
-        phi dphi/dn, and rho g / 2 times the integral of (z - SWL)^2 dx along the surface.
+        phi dphi/dn, and rho g / 2 times the integral of (z - SWL)^2 dx along the surface. With a
+        surface pressure the bed and walls still stand, and the energy changes by `pressureWork`.
+
+        Raises:
+        -------
+        ValueError : With a moving bed or piston: the water's energy then takes the moving
+            boundary's flux and the bed's own displacement, which these sums leave out.
 
         '''
 
+        if self._boundaryMoves:
+            raise ValueError('The energy is not summed with a moving bed or piston.')
         solution = solveBoundary(self.surface, self.potential, self.bed, self.config.surfaceSpacing)
 
         return flowEnergy(self.surface, self.potential, solution.normalDerivative, self.stillWaterLevel,
@@ -1453,7 +1847,19 @@ class FlowField:
     @classmethod
     def fromSolver(cls, solver: BemSolver, density: float = constants.freshwaterDensity) -> FlowField:
 
-        '''The flow at a solver's current state.'''
+        '''
+
+        The flow at a solver's current state.
+
+        Raises:
+        -------
+        ValueError : With a surface pressure, moving bed or piston, whose boundary data for phi_t
+            this flow leaves out (zero pressure on the surface, still bed and walls).
+
+        '''
+
+        if solver.surfacePressure is not None or solver._boundaryMoves:
+            raise ValueError('The flow inside the water is built for a free surface over a still bed and walls.')
 
         return cls(solver.surface, solver.potential, solver.bed, solver.config.surfaceSpacing,
                    solver.stillWaterLevel, solver.config.gravity, density)
