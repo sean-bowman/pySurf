@@ -172,14 +172,15 @@ depth. Its height was calibrated to a 0.6 h crest, and the crest fails its check
 wave: 8.4 percent slow, and still growing.
 
 A block of the bed lifted as a `TowedBody` passes its validation as set against Hammack's (1973)
-tsunami generator (validation/particleGenerators/risingBed.py, 2026-12-20). At 64 particles per depth the
+tsunami generator (validation/particleGenerators/risingBed.py, 2026-12-21). At 64 particles per depth the
 leading wave's peak over the block at the end wall stands 4.6 percent above his measured for the
 impulsive motion and 2.4 percent above for the transitional (band 10). At the block's edge the check is a
 cross-check: the peaks stand within 0.2 and 1.1 percent of the boundary element model's (band 5), and
 both models miss Hammack's measured there, the particles by -12.6 and +11.2 percent. From 32 to 64
-particles per depth the peaks move by 1.1 percent or less, and at most one particle of water enters the
-block. Both runs bring the block's speed up over 0.4 sqrt(h/g) (`rampTime`). tests/testTowedBody.py checks
-the ramped motion against the plain one half a ramp late, and the lifted block on the host and the device.
+particles per depth the peaks move by 1.1 percent or less, from 64 to 128 by 0.7 percent or less, and at
+most one particle of water enters the block. Every run brings the block's speed up over 0.4 sqrt(h/g)
+(`rampTime`). tests/testTowedBody.py checks the ramped motion against the plain one half a ramp late, and
+the lifted block on the host and the device.
 
 `BlockBedMotion` is checked through the boundary element model's moving bed in
 tests/testBemGenerators.py (see `bemSolver`'s validation status): the water it lifts against the

@@ -29,7 +29,7 @@ The criteria were set before the build (2026-12-19). Checks against the boundary
 | 6 | single to singleFine | itself | wave -4.3, work -0.8 percent | 3 percent | fails as set |
 | 7 | sequenceLower | boundary element model | eight waves -14 to -21 percent | 5 percent | fails as set |
 | 8 | every generator run | the work on the water | the water's energy at most 0.974 of it | 1.01 | pass |
-| 9 | rising bed | Hammack at x = 0; boundary element model at x = b | +4.6 and +2.4; +0.2 and +1.1 percent | 10; 5 percent | pass |
+| 9 | rising bed | Hammack at x = 0; boundary element model at x = b | +4.6 and +2.4; +0.2 and +1.1 percent at 64 per depth; +4.4 and +2.2; +0.4 and +0.4 at 128 | 10; 5 percent | pass |
 
 The pressure passes everywhere but under the long patch, where it fails the closed form. The pneumatic generator matches the boundary element model at a tenth of the pool's pressure and fails at the pool's pressure, where the water leaving and re-entering the chamber separates at the lip. The rising bed passes.
 
@@ -112,6 +112,8 @@ Hammack's (1973) tsunami generator: a block of the bed b wide beside the tank's 
 | --- | --- | --- | --- | --- | --- |
 | impulsive | 0.2 | 0.069 | 64 | 176,128 | 0.5 h |
 | transitional | 0.1 | 0.39 | 64 | 176,128 | 0.5 h |
+| impulsiveFine | 0.2 | 0.069 | 128 | 704,512 | 1.5 h |
+| transitionalFine | 0.1 | 0.39 | 128 | 704,512 | 1.5 h |
 
 The surface comes from the water's mass over nodes a spacing apart, through a window four spacings wide, plus the block's own height through the same window. Beside a wall, and over the gap the particles keep along the block's side face, the window loses mass the surface does not show, so x = 0 is read 4 to 8 spacings from the wall, and x = b as a cubic through the nodes 5 to 12 spacings off the edge on both sides.
 
@@ -125,8 +127,10 @@ The surface comes from the water's mass over nodes a spacing apart, through a wi
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | impulsive | 1.002 | 0.958 | +4.6 percent | 0.463 | 0.463 | +0.2 percent | 0.530 | pass |
 | transitional | 0.892 | 0.871 | +2.4 percent | 0.479 | 0.474 | +1.1 percent | 0.431 | pass |
+| impulsiveFine | 1.001 | 0.958 | +4.4 percent | 0.465 | 0.463 | +0.4 percent | 0.530 | pass |
+| transitionalFine | 0.890 | 0.871 | +2.2 percent | 0.476 | 0.474 | +0.4 percent | 0.431 | pass |
 
-Peaks over zeta_0. The rising bed passes. At x = b the particles stand -12.6 and +11.2 percent from Hammack's measured, as the boundary element model does (-12.7 and +10.1), so water free to separate at the block's edge does not close that gap. From 32 particles per depth (trial runs) to 64 the peaks move by 1.1 percent or less. At most one particle of water entered the block. `pm22h_risingBed` shows both gauges.
+Peaks over zeta_0. The rising bed passes. At x = b the particles stand -12.6 and +11.2 percent from Hammack's measured at 64 particles per depth and -12.3 and +10.5 at 128, as the boundary element model does (-12.7 and +10.1), so water free to separate at the block's edge does not close that gap. From 32 particles per depth (trial runs) to 64 the peaks move by 1.1 percent or less, and from 64 to 128 by 0.7 percent or less. At most one particle of water entered the block. `pm22h_risingBed` shows both gauges at both resolutions.
 
 ## Readings without criteria
 

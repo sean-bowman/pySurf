@@ -34,17 +34,19 @@ peak within 10 percent of Hammack's measured at x = 0, a validation, and within 
 element model's at x = b, a cross-check: that model itself stands outside Hammack's 10 percent there. The
 water driven into the block is counted; nothing in the model keeps it out.
 
-Validation status (2026-12-20): both motions pass at 64 particles per depth. Peaks over zeta_0:
+Validation status (2026-12-21): both motions pass at 64 and 128 particles per depth. Peaks over zeta_0:
 
-                    x = 0                               x = b
-                    particles  Hammack  error           particles  boundary elements  error   Hammack
-    impulsive       1.002      0.958    +4.6 percent    0.463      0.463              +0.2    0.530
-    transitional    0.892      0.871    +2.4 percent    0.479      0.474              +1.1    0.431
+                        x = 0                               x = b
+                        particles  Hammack  error           particles  boundary elements  error   Hammack
+    impulsive           1.002      0.958    +4.6 percent    0.463      0.463              +0.2    0.530
+    transitional        0.892      0.871    +2.4 percent    0.479      0.474              +1.1    0.431
+    impulsiveFine       1.001      0.958    +4.4 percent    0.465      0.463              +0.4    0.530
+    transitionalFine    0.890      0.871    +2.2 percent    0.476      0.474              +0.4    0.431
 
-At x = b the particles stand -12.6 and +11.2 percent from Hammack, as the boundary element model does (-12.7
-and +10.1), so water free to separate at the block's edge does not close that gap. From 32 to 64 particles
-per depth the peaks move by 1.1 percent or less. At most one particle of water enters the block. The runs
-at 128 have no records here.
+At x = b the particles stand -12.6 and +11.2 percent from Hammack at 64 particles per depth and -12.3 and
++10.5 at 128, as the boundary element model does (-12.7 and +10.1), so water free to separate at the
+block's edge does not close that gap. From 32 to 64 particles per depth the peaks move by 1.1 percent or
+less, and from 64 to 128 by 0.7 percent or less. At most one particle of water enters the block.
 
     python risingBed.py <case> [--perDepth 32] [--particles file.npz]   one run; writes results/risingBed_<case>.json
     python risingBed.py compare                                        the criterion over the records
