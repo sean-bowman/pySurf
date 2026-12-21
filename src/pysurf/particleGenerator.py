@@ -39,10 +39,16 @@ move the air. One step of the water, dt, goes:
 The pressure the water feels lags the air's by a step, which is the sound's crossing time of a quarter
 of a smoothing length.
 
-Validation status: not validated. tests/testParticleGenerator.py checks the air's balance and the tanks
-against each other. validation/particleGenerators/chamberRuns.py compares the generator with the
-boundary element model's, which is a cross-check between two models; no laboratory record of such a
-chamber with its inputs is at hand.
+Validation status: not validated; no laboratory record of such a chamber with its inputs is at hand.
+Against the boundary element model (`coupledGenerator`, validation/particleGenerators, 2026-12-20), a
+cross-check, a chamber fired at a tenth of the pool's pressure passes: its level and the sea 3 h out
+within 1.7 and 2.4 percent rms of the largest (band 5). At the pool's 6 kPa it fails as set: the wave
+stands 12.9 percent low at 60 particles per depth and settles 16.5 percent low at 120 and 240, while the
+work on the water and the chamber's peak pressure agree within 4.5 and 0.2 percent. Four chambers at 5 kPa
+fail the same way, their eight waves 14 to 21 percent low. The water returning under the lip rolls into
+eddies the boundary element model cannot carry, and most of the wave's shortfall comes in that return. The air's
+balance closes within 2.5e-10 of the fan's work, and the water's energy never exceeds the work done on it.
+tests/testParticleGenerator.py checks the air's balance and the tanks against each other.
 
 Sean Bowman [12/19/2026]
 

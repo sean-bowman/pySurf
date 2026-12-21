@@ -48,10 +48,16 @@ with the same term on surface particles they detect.
 `PrescribedPressure` is one for a pressure known in advance, such as `waveMakers.MovingPressure`;
 `particleGenerator.ParticleGenerator` is one whose air the water compresses.
 
-Validation status: not validated. tests/testSurfacePressure.py checks the pressure's force, the device
-against the host, and a tank under a uniform pressure against one under none.
-validation/particleGenerators/openWater.py compares a moving pressure with the closed form for a long
-patch and with the boundary element model.
+Validation status: fails its one validation as set (validation/particleGenerators, 2026-12-20). Under
+Wu's patch of pressure 60 h long, P = 0.1 rho g h, moved at 1.5 sqrt(gh), the level at the patch's center
+stands 4.7 percent under the fully nonlinear closed form at 64 particles per depth (band 3; -6.0 at 32),
+where the boundary element model stands 0.8 percent under. Against the boundary element model, a
+cross-check, short patches pass: the surface within 2.7 percent rms of the highest at 64 particles per
+depth and 1.3 at 128 (P = 0.02, F = 0.6, t' = 30), and within 1.9 percent before an overturn (P = 0.2,
+F = 1), with the crests 4 to 10 percent low. A still tank under half its head keeps to the still tank's
+gate, and a pressure held behind a lip holds the two levels P / (rho g) apart within 1.1 percent.
+tests/testSurfacePressure.py checks the pressure's force on water of one density within 0.3 percent of P
+times its width, the device against the host, and a tank under a uniform pressure against one under none.
 
 References:
 -----------

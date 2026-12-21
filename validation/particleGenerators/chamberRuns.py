@@ -16,8 +16,8 @@ of particles (`particleGenerator.ParticleGenerator`), beside the boundary elemen
 The spacing divides the pool's lip and its place (60 particles per depth of 2.0 m, 33 mm), so every face
 stands on the particles' lattice; the lip is then six particles thick, the least the scheme allows.
 
-Each run first leaves one tank of the same water alone for as long. The water settles on its lattice and
-gains energy as it does, so the energy the air has given it is read over the idle tank's.
+Each run first leaves one tank of the same water alone for as long. The water's energy drifts as it settles
+on its lattice, so the energy the air has given it is read over the idle tank's.
 
 Criteria, set before the build (2026-12-19; particle methods roadmap, item 22h), cross-checks against a
 model itself checked in items 22e and 22g: (5) gentle: the chamber's level and the sea 3 h in front of the
