@@ -29,8 +29,11 @@ the work done on it by over 1 percent.
 
 No laboratory record of a chamber fired like this was found, so the generator stays unvalidated as a whole.
 
-    python chamberRuns.py <case> [--particles file.npz]    one run; writes results/chamber_<case>.json
-    python chamberRuns.py compare                          the criteria over the records
+    python chamberRuns.py <case> [--particles file.npz] [--frameEvery s]    one run; writes results/chamber_<case>.json
+    python chamberRuns.py compare                                           the criteria over the records
+
+With --particles the run also keeps the water within 4 h of each lip, every 0.1 s or every --frameEvery seconds (a
+whole number of the 0.02 s gauge interval), for figures; the record is the same without it.
 
 Sean Bowman [12/19/2026]
 
@@ -62,7 +65,7 @@ references = {'gentle': ('chamber_bemGentle', None), 'single': ('coupledGenerato
               'sequenceLower': ('coupledGenerator_sequenceLower', bemResultsDir),
               'sequence': ('coupledGenerator_sequence', bemResultsDir),
               'sequenceFine': ('coupledGenerator_sequence', bemResultsDir)}
-gaugeEvery, energyEvery, frameEvery = 0.02, 0.1, 0.05                           # [s]
+gaugeEvery, energyEvery = 0.02, 0.1                                             # [s]
 
 def water(settings: dict, count: int) -> tuple[ChamberTanks, WcsphSolver]:
 
@@ -94,10 +97,14 @@ def settlingEnergies(settings: dict, times: np.ndarray) -> np.ndarray:
 
     return np.array(gained)
 
-def run(name: str, particlesFile: str = '') -> dict:
+def run(name: str, particlesFile: str = '', frameEvery: float = 0.1) -> dict:
 
-    '''One case: the idle tank, then the firing and its series.'''
+    '''One case: the idle tank, then the firing and its series. With `particlesFile` the water within 4 h of each
+    lip goes to that .npz file every `frameEvery` seconds [s], a whole number of gauge intervals.'''
 
+    stopsPerFrame = round(frameEvery / gaugeEvery)
+    if stopsPerFrame < 1 or abs(stopsPerFrame * gaugeEvery - frameEvery) > 1e-9:
+        raise ValueError(f'frameEvery must be a whole number of {gaugeEvery} s gauge intervals, not {frameEvery} s')
     settings = cases[name]
     values = {**bem.pool, **settings}
     depth, count, end = values['depth'], values['chambers'], settings['endTime']
@@ -131,7 +138,7 @@ def run(name: str, particlesFile: str = '') -> dict:
                             'valveLosses': ledger.valveLosses.tolist(), 'workOnWater': ledger.workOnWater.tolist(),
                             'imbalance': ledger.imbalance(), 'waterEnergies': (gained.sum(axis = 1) - idle).tolist(),
                             'kinetic': gained[:, 0].tolist(), 'settling': float(idle)})
-        if particlesFile and abs(stop / frameEvery - round(stop / frameEvery)) < 1e-6:
+        if particlesFile and number % stopsPerFrame == 0:
             tank = tanks.tankOf(p.positions[fluid, 0])
             place = p.positions[fluid, 0] - tanks.lips[tank]
             near = place < 4.0 * depth
@@ -239,12 +246,13 @@ def compare() -> dict:
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description = 'The coupled pneumatic generator in the particle model')
     parser.add_argument('case', choices = [*cases, 'bemGentle', 'compare'])
-    parser.add_argument('--particles', default = '', help = 'an .npz file for the water near the chambers every 0.05 s')
+    parser.add_argument('--particles', default = '', help = 'an .npz file for the water near the chambers')
+    parser.add_argument('--frameEvery', type = float, default = 0.1, help = 'seconds between those frames, a whole number of 0.02 s')
     arguments = parser.parse_args()
     if arguments.case == 'compare':
         print(json.dumps(compare(), indent = 1, default = float))
     else:
         result = bem.runFiring('gentle', dict(bem.cases['single'], pressureShare = 0.1), arguments.particles) \
-            if arguments.case == 'bemGentle' else run(arguments.case, arguments.particles)
+            if arguments.case == 'bemGentle' else run(arguments.case, arguments.particles, arguments.frameEvery)
         writeRecord(f'chamber_{arguments.case}', result)
         print({key: value for key, value in result.items() if not isinstance(value, (list, dict))})

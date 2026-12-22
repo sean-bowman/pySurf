@@ -17,13 +17,23 @@ Each job is a log path and how to count its progress:
                                latest step line at least 30 min of wall time before it, so a run
                                that slows (a crest zone splitting its particles) shows its present
                                rate, not its mean
-    <log>:progress             a run that prints 'PROGRESS k/N' lines; the last one sets the progress,
-                               and a line after it reading 'T <t> of <end>' (or 't <t> T of <end>')
-                               adds the share of the unit under way. The rate is the one the window
-                               has seen over its last hour once it has watched 10 min; before that,
-                               the mean since the log's creation, or none when the log restarted its
-                               count (a later 'PROGRESS 0/N'). Units of unequal length make the rate
-                               a guide only
+    <log>:progress[=<costs>]   a batch that prints 'PROGRESS k/N' lines as its units end, one unit at a
+                               time. Where the unit under way prints 'T <t> of <end>, ..., <s> s' lines
+                               (or 't <t> T of <end>', or with t'), <s> its own run time, the time left comes from
+                               those: the unit's pace since its latest line at least 30 min of run time
+                               back, then the units after it at their costs, N numbers apart by commas
+                               in any one unit (hours, or particles times steps), scaled by the units
+                               timed so far; without <costs> every unit counts the same. The run time,
+                               the share and the time left leave out waits and stoppages. Between lines
+                               the run is taken to keep its pace, for no longer than the last two lines
+                               stand apart, so a run that hangs stops counting down. A unit with no line
+                               yet, or with one, takes its length from its cost and counts down from the
+                               log's last write.
+                               Given <costs>, no time left shows until a line gives a pace.
+                               Without them, a log with no run times takes the rate the window has seen over its
+                               last hour once it has watched 10 min; before that, the mean since the
+                               log's creation, or none when the log restarted its count (a later
+                               'PROGRESS 0/N'). Units of unequal length make that rate a guide only
     <log>:foam=<end>           an OpenFOAM solver's log ('Time = <t>' and 'ClockTime = <s> s' each
                                step); progress is the solver time toward <end>, in the log's own
                                seconds. Only the log's tail is read, since a long run's log holds
@@ -34,7 +44,7 @@ Each job is a log path and how to count its progress:
 
 A log that holds 'RUN-END' is reported as finished, and an OpenFOAM log once 'End' closes it.
 Elapsed time runs from the log's creation, for an OpenFOAM log from the solver's start (its latest
-ClockTime). A job written 'Name@<log>:...' is shown as Name; otherwise
+ClockTime); Windows gives a log recreated within seconds of a rename the old log's creation time. A job written 'Name@<log>:...' is shown as Name; otherwise
 by its log's name, or for an OpenFOAM log by its case folder.
 
     python tools/runStatus.py temp/item14/runupFriction.log:count=154 D:/logs/poolPeel32.log:time=33
@@ -56,8 +66,10 @@ from pathlib import Path
 
 unitPattern = re.compile(r"^\s+d\s+[\d.]+ cm\s+H/d|^\s+(none|smooth|manning)\s*:\s+R/d|^PROGRESS\s+\d+/\d+")
 progressPattern = re.compile(r'^PROGRESS\s+(\d+)/(\d+)')
-# The unit under way: 'T 70.0 of 74.4' or 't 10.0 T of 12'
-unitShare = re.compile(r'\b[tT]\s+([\d.]+)\s+(?:T\s+)?of\s+([\d.]+)')
+# The unit under way: 'T 70.0 of 74.4', 't 10.0 T of 12' or 't\' 35.2 of 50'
+unitShare = re.compile(r'\b[tT]\'?\s+([\d.]+)\s+(?:T\s+)?of\s+([\d.]+)')
+# The unit's own run time, which closes its step lines: ', 93440 s'
+unitRunTime = re.compile(r',\s*([\d.]+)\s+s\s*$')
 stepPattern = re.compile(r"t'\s+([\d.]+)\s+wall\s+([\d.]+)\s+s")
 # A checkpoint's t' or a step line's; a header's 't' 19.5' is neither
 timePattern = re.compile(r"checkpoint at t'\s+([\d.]+)|t'\s+([\d.]+)\s+wall")
@@ -66,7 +78,7 @@ foamClockPattern = re.compile(r'ClockTime = ([\d.]+) s')
 tailBytes = 262144              # [bytes] read from the end of an OpenFOAM log
 rateWindow = 3600.0             # [s], how far back the observed progress rate looks
 rateMinimum = 600.0             # [s], watched span before the observed rate is used
-stepSpan = 1800.0               # [s], least wall time the time-stepped rate spans
+stepSpan = 1800.0               # [s], least run time a rate read from step lines spans
 
 @dataclass
 class Job:
@@ -77,6 +89,8 @@ class Job:
     kind: str
     target: float = 0.0
     label: str | None = None
+    # Relative cost of each unit of a progress job; empty for equal units
+    costs: list = field(default_factory = list)
     name: str = field(init = False)
     # (clock time, share) each time the window saw the share change
     samples: list = field(init = False, default_factory = list)
@@ -92,15 +106,18 @@ def parseJob(text: str) -> Job:
 
     '''
 
-    A job from '<log>:count=N', '<log>:time=END', '<log>:foam=END' or '<log>:progress', each with an
-    optional 'Name@' in front; the drive letter's colon is kept.
+    A job from '<log>:count=N', '<log>:time=END', '<log>:foam=END' or '<log>:progress[=a,b,...]', each
+    with an optional 'Name@' in front; the drive letter's colon is kept.
 
     '''
 
     named = re.match(r'^([^@\\/:]+)@(.+)$', text)
     label, text = (named.group(1), named.group(2)) if named else (None, text)
-    path, _, spec = text.rpartition(':') if re.search(r':(count|time|foam)=|:progress$', text) else (text, '', 'progress')
+    path, _, spec = (text.rpartition(':') if re.search(r':(count|time|foam)=|:progress(=[\d.,]+)?$', text)
+                     else (text, '', 'progress'))
     kind, _, value = spec.partition('=')
+    if kind == 'progress':
+        return Job(Path(path), kind, 0.0, label, [float(cost) for cost in value.split(',') if cost])
     return Job(Path(path), kind, float(value) if value else 0.0, label)
 
 def clock(seconds: float) -> str:
@@ -123,6 +140,103 @@ def readTail(path: Path, size: int = tailBytes) -> str:
     except OSError:
         return ''
 
+def unitSteps(lines: list[str]) -> dict[int, list[tuple[float, float, float]]]:
+
+    '''
+
+    The step lines of each unit of a one-at-a-time batch, by its place in the batch from 0: (t, end,
+    the unit's run time [s]). A unit starts at the 'PROGRESS k/N' line before it, and its steps start
+    again where its t falls back.
+
+    '''
+
+    units, unit = {}, 0
+    for line in lines:
+        header = progressPattern.search(line)
+        if header:
+            unit = int(header.group(1))
+            units[unit] = []
+            continue
+        share, run = unitShare.search(line), unitRunTime.search(line)
+        if share and run:
+            steps = units.setdefault(unit, [])
+            t = float(share.group(1))
+            if steps and t <= steps[-1][0]:
+                steps.clear()
+            steps.append((t, float(share.group(2)), float(run.group(1))))
+    return units
+
+def unitPace(steps: list[tuple[float, float, float]]) -> float:
+
+    '''
+
+    Run time per unit of t [s], since the latest line at least `stepSpan` before the last one, else the
+    unit's first line, so work before its first step stays out; a single line counts from the unit's start.
+
+    '''
+
+    if not steps:
+        return float('nan')
+    t, _, run = steps[-1]
+    earlier = [(step[0], step[2]) for step in steps[:-1]] or [(0.0, 0.0)]
+    reference = next((step for step in reversed(earlier) if run - step[1] >= stepSpan), earlier[0])
+    return (run - reference[1]) / (t - reference[0]) if t > reference[0] else float('nan')
+
+def batchEstimate(lines: list[str], done: int, costs: list[float], sinceWrite: float) -> dict | None:
+
+    '''
+
+    Run time so far, run time left and the time left in the unit under way [s] for a batch of one unit
+    at a time, from the run times its step lines carry; None while no line gives a pace.
+
+    Parameters:
+    -----------
+    lines : list[str]
+        The log
+    done : int
+        Units ended
+    costs : list[float]
+        Each unit's relative cost
+    sinceWrite : float
+        Time since the log's last line [s]
+
+    '''
+
+    units = {unit: steps for unit, steps in unitSteps(lines).items() if unit < len(costs)}
+    # Each timed unit's whole run time, at its present pace to its end
+    totals = {}
+    for unit, steps in units.items():
+        pace = unitPace(steps)
+        if pace == pace:
+            totals[unit] = steps[-1][2] + max(steps[-1][1] - steps[-1][0], 0.0) * pace
+    # A single line may hold work done before the first step: the cost says more once other units are timed
+    if len(units.get(done, [])) == 1 and len(totals) > 1:
+        totals.pop(done, None)
+    if not totals:
+        return None
+    perCost = sum(totals.values()) / sum(costs[unit] for unit in totals)
+
+    ran, unitLeft = 0.0, 0.0
+    if done < len(costs):
+        steps, total = units.get(done, []), totals.get(done, perCost * costs[done])
+        if not steps:
+            ran = min(sinceWrite, total)
+        else:
+            total = max(total, steps[-1][2])
+            # On from the last line at its pace, no further than the lines stand apart
+            apart = steps[-1][2] - steps[-2][2] if len(steps) > 1 else total
+            ran = min(steps[-1][2] + min(sinceWrite, apart), total)
+        unitLeft = total - ran
+
+    return {'ran': perCost * sum(costs[:done]) + ran, 'unitLeft': unitLeft, 'unitShare': ran / (ran + unitLeft) if ran else 0.0,
+            'left': unitLeft + perCost * sum(costs[done + 1:]), 'lines': len(units.get(done, []))}
+
+def finishTime(left: float) -> str:
+    '''The clock time `left` seconds from now, with the day when it is not today.'''
+    now = datetime.datetime.now()
+    finish = now + datetime.timedelta(seconds = left)
+    return f'{finish:%H:%M}' if finish.date() == now.date() else f'{finish:%a %H:%M}'
+
 def status(job: Job) -> dict:
 
     '''Progress, elapsed time, rate and time left for one job.'''
@@ -138,7 +252,7 @@ def status(job: Job) -> dict:
         finished = 'RUN-END ok'
     elapsed = (job.path.stat().st_mtime if finished else time.time()) - started
     last = next((line.strip() for line in reversed(lines) if line.strip() and not line.startswith('RUN-END')), '')
-    share, left, detail = 0.0, float('nan'), ''
+    share, left, detail, runTime = 0.0, float('nan'), '', False
 
     if job.kind == 'count':
         done = sum(1 for line in lines if unitPattern.search(line))
@@ -151,6 +265,18 @@ def status(job: Job) -> dict:
         matches = [match for match in matches if match]
         if matches:
             done, total = int(matches[-1].group(1)), int(matches[-1].group(2))
+            costs = job.costs if len(job.costs) == total else [1.0] * total
+            estimate = batchEstimate(lines, done, costs, time.time() - job.path.stat().st_mtime)
+        if matches and estimate:
+            elapsed, left, runTime = estimate['ran'], estimate['left'], True
+            share = elapsed / (elapsed + left) if elapsed + left > 0.0 else 0.0
+            detail = f'{done} of {total} done'
+            if done < total:
+                detail += (f", the next {100.0 * estimate['unitShare']:.0f} percent through, done about "
+                           f"{finishTime(estimate['unitLeft'])}" + ('' if estimate['lines'] else ' by its cost'))
+            if job.costs and len(job.costs) != total:
+                detail += f' ({len(job.costs)} costs for {total} units, taken as equal)'
+        elif matches:
             # The unit under way, from its latest 'T <t> of <end>' after the last PROGRESS line
             lastProgress = max(k for k, line in enumerate(lines) if progressPattern.search(line))
             under = [unitShare.search(line) for line in lines[lastProgress + 1:]]
@@ -172,11 +298,13 @@ def status(job: Job) -> dict:
             if clockNow - first[0] >= rateMinimum and share > first[1]:
                 left = (1.0 - share) * (clockNow - first[0]) / (share - first[1])
                 detail += f', rate over the last {(clockNow - first[0]) / 60.0:.0f} min'
-            elif not restarted and share > 0.0:
+            elif not restarted and not job.costs and share > 0.0:
                 left = elapsed * (1.0 - share) / share
                 detail += ', mean rate since the log began'
             else:
                 detail += ', measuring the rate'
+        else:
+            detail = 'the log holds no PROGRESS line'
     elif job.kind == 'time':
         steps = [stepPattern.search(line) for line in lines]
         steps = [(float(match.group(1)), float(match.group(2))) for match in steps if match]
@@ -225,7 +353,7 @@ def status(job: Job) -> dict:
     else:
         state = 'running'
     return {'name': job.name, 'state': state, 'share': min(share, 1.0), 'elapsed': elapsed, 'left': left,
-            'detail': detail, 'last': last}
+            'detail': detail, 'last': last, 'runTime': runTime, 'sinceWrite': time.time() - job.path.stat().st_mtime}
 
 def bar(share: float, width: int = 30) -> str:
     filled = int(round(share * width))
@@ -237,12 +365,13 @@ def render(jobs: list[Job]) -> str:
     titles = []
     for job in jobs:
         entry = status(job)
-        finish = now + datetime.timedelta(seconds = entry['left']) if entry['left'] == entry['left'] else None
+        finish = finishTime(entry['left']) if entry['left'] == entry['left'] else None
         rows += [f'{entry["name"]}  ({entry["state"]})',
                  f'  {bar(entry["share"])} {100.0 * entry["share"]:5.1f} %   {entry["detail"]}',
-                 f'  elapsed {clock(entry["elapsed"])}   left {clock(entry["left"])}'
-                 + (f'   done about {finish:%H:%M}' if finish and entry['state'] == 'running' else ''),
-                 f'  last: {entry["last"][:110]}', '']
+                 f'  {"run time" if entry.get("runTime") else "elapsed"} {clock(entry["elapsed"])}   left {clock(entry["left"])}'
+                 + (f'   done about {finish}' if finish and entry['state'] == 'running' else ''),
+                 '  last' + (f' ({clock(entry["sinceWrite"])} ago)' if entry['state'] == 'running' else '')
+                 + f': {entry["last"][:95]}', '']
         titles.append(f'{entry["name"]} {100.0 * entry["share"]:.0f}% {clock(entry["left"])}')
     rows.append('Closing this window leaves the runs running.')
     if os.name == 'nt':

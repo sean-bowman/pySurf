@@ -33,12 +33,15 @@ H / 2, and the mirror wave at -30 degrees under 10 percent of it. 24 particles p
 resolution reading.
 
     python paddleModules.py <inPhase | snake30> [--perDepth 32] [--checkpoint file [--pauseFile file]]
+                            [--frames file.npz]
 
 Writes results/paddleModules_<case>_<perDepth>.json. With --checkpoint the run writes its state to
 that file every `checkpointFrames` surface frames and, when the file exists at the start, takes up
 from it bit for bit; snake30 at 32 ppd runs about 37 GPU hours, which a reboot or a display driver
 reset would otherwise lose. With --pauseFile as well, the run stops after its next checkpoint while
-that file exists.
+that file exists. With --frames the run also writes the surface over the whole tank at every frame,
+from the start, with each module's displacement, to an .npz file for figures; the record is the same
+without it.
 
 Sean Bowman [12/11/2026]
 
@@ -142,7 +145,8 @@ def saveCheckpoint(path: Path, state: dict) -> None:
         pickle.dump(state, handle, protocol = 5)
     os.replace(partial, path)
 
-def run(case: str, perDepth: int, checkpoint: str | Path | None = None, pauseFile: str | Path | None = None) -> dict | None:
+def run(case: str, perDepth: int, checkpoint: str | Path | None = None, pauseFile: str | Path | None = None,
+        frames: str | Path | None = None) -> dict | None:
 
     '''
 
@@ -161,6 +165,9 @@ def run(case: str, perDepth: int, checkpoint: str | Path | None = None, pauseFil
         checkpoints this script wrote: the file is a pickle.
     pauseFile : str | Path | None
         With a checkpoint, the run stops after writing one while this file exists
+    frames : str | Path | None
+        An .npz file for the surface over the whole tank at every frame [m, float32, shape (frames,
+        Ny, Nx)], its nodes, times and each module's displacement; written when the run ends
 
     Returns:
     --------
@@ -210,9 +217,14 @@ def run(case: str, perDepth: int, checkpoint: str | Path | None = None, pauseFil
     xNodes = np.arange(math.floor((restX + 1.0) / spacing), math.ceil((restX + 1.0 + 2.0 * xWavelength) / spacing) + 1) * spacing
     yNodes = (np.arange(round(width / spacing)) + 0.5) * spacing
     still = surfaceGrid(particles.positions[mask], masses, xNodes, yNodes, spacing, width)
+    # The whole tank's nodes for --frames, from a spacing past the modules' rest face to a spacing
+    # short of the far wall
+    xTank = np.arange(math.ceil(restX / spacing) + 1, math.floor(length / spacing)) * spacing
+    stillTank = surfaceGrid(particles.positions[mask], masses, xTank, yNodes, spacing, width) if frames is not None else None
     count = int(round(periods * perPeriod))
     fitStart = int(round((periods - fitPeriods) * perPeriod))
     first, times, surfaces, wallBefore = 0, [], [], 0.0
+    tankTimes, tankSurfaces, displacements = [], [], []
     checkpoint = Path(checkpoint) if checkpoint is not None else None
     if checkpoint is not None and checkpoint.exists():
         with open(checkpoint, 'rb') as handle:
@@ -226,6 +238,8 @@ def run(case: str, perDepth: int, checkpoint: str | Path | None = None, pauseFil
         for body in modules.bodies:
             body.markPlaced(solver.time)
         first, times, surfaces, wallBefore = saved['index'] + 1, saved['times'], saved['surfaces'], saved['wallTime']
+        if frames is not None:
+            tankTimes, tankSurfaces, displacements = saved['tank']['times'], saved['tank']['surfaces'], saved['tank']['displacements']
         print(f'{case} {perDepth} ppd: taken up at t {solver.time / period:5.2f} T from {checkpoint}', flush = True)
     modules.attach(solver)
     solver.attachDamping(DampingZone.forWave(length - zone, length, period, depth))
@@ -237,13 +251,19 @@ def run(case: str, perDepth: int, checkpoint: str | Path | None = None, pauseFil
             column = surfaceGrid(particles.positions[mask], masses, xNodes, yNodes, spacing, width)
             times.append(solver.time)
             surfaces.append(depth * (column / still - 1.0))
+        if frames is not None:
+            column = surfaceGrid(particles.positions[mask], masses, xTank, yNodes, spacing, width)
+            tankTimes.append(solver.time)
+            tankSurfaces.append((depth * (column / stillTank - 1.0)).astype(np.float32))
+            displacements.append([float(motion.displacement(solver.time)) for motion in motions])
         wall = wallBefore + timeModule.perf_counter() - started
         if index % perPeriod == 0:
             print(f'{case} {perDepth} ppd: t {solver.time / period:5.1f} T of {periods:.0f}, {wall:.0f} s', flush = True)
         if checkpoint is not None and index % checkpointFrames == 0 and 0 < index < count:
             saveCheckpoint(checkpoint, {'settings': runSettings(case, perDepth), 'index': index, 'clock': solver.clock,
                                         'particles': {field.name: getattr(particles, field.name) for field in fields(particles)},
-                                        'times': times, 'surfaces': surfaces, 'wallTime': wall})
+                                        'times': times, 'surfaces': surfaces, 'wallTime': wall,
+                                        'tank': {'times': tankTimes, 'surfaces': tankSurfaces, 'displacements': displacements}})
             if pauseFile is not None and Path(pauseFile).exists():
                 print(f'{case} {perDepth} ppd: paused at t {solver.time / period:5.2f} T, {wall:.0f} s', flush = True)
                 return None
@@ -265,6 +285,11 @@ def run(case: str, perDepth: int, checkpoint: str | Path | None = None, pauseFil
     resultsDir.mkdir(parents = True, exist_ok = True)
     (resultsDir / f'paddleModules_{case}_{perDepth}.json').write_text(json.dumps(record, indent = 1), encoding = 'utf-8',
                                                                        newline = '\n')
+    if frames is not None:
+        np.savez_compressed(frames, times = np.array(tankTimes), surfaces = np.array(tankSurfaces), x = xTank, y = yNodes,
+                            displacements = np.array(displacements), restX = restX, length = length, width = width,
+                            zoneStart = length - zone, period = period, depth = depth, spacing = spacing, kx = kx, ky = ky,
+                            angle = angle, modules = settings['modules'], targetAmplitude = target, perDepth = perDepth)
     if checkpoint is not None:
         checkpoint.unlink(missing_ok = True)
     return record
@@ -275,5 +300,6 @@ if __name__ == '__main__':
     parser.add_argument('--perDepth', type = int, default = 32)
     parser.add_argument('--checkpoint', default = None, help = 'state file, written as the run goes and taken up if present')
     parser.add_argument('--pauseFile', default = None, help = 'with --checkpoint, stop after the next checkpoint while it exists')
+    parser.add_argument('--frames', default = None, help = 'an .npz file for the surface over the whole tank at every frame')
     arguments = parser.parse_args()
-    run(arguments.case, arguments.perDepth, arguments.checkpoint, arguments.pauseFile)
+    run(arguments.case, arguments.perDepth, arguments.checkpoint, arguments.pauseFile, arguments.frames)
