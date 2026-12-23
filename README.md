@@ -92,7 +92,9 @@ Cant is an input and 0 by default. The STL's fins lean 1.1 to 1.7° about the bo
 
 `massProperties` gives the mass, centre of mass and inertia tensor of the board and fins from their closed surfaces; the board's and fins' densities are required inputs. `surfacePoints` and `signedDistance` give, in SI units, points over the outside at a set spacing and the distance to the body, positive in the water, for a board coupled to the water.
 
-Only the `aggressive` rocker preset builds a board. The `flat` and `medium` presets put the deck below the bottom at the nose, and generating either raises `GeometryError`; their values need replacing.
+Three rocker presets set the bottom's rise at the nose and tail tips. `aggressive` (the default) is fitted to the reference thruster: 5.22 and 2.70 in above the datum, against the STL's 4.87 in at 0.25 in from the nose and 2.46 in at 1 in from the tail, with the bottom within 0.28 in of the STL's along the stringer from 0.05 to 0.95 of the length. Greenlight's table of typical rockers gives a performance shortboard 5 and 2.5 in, and Surfblanks molds its 5'11" shortboard blank to 5 1/8 and 2 5/8 in. `medium` and `flat` take the same table's modern fish (4 and 2 in, 6'0") and retro fish (3.5 and 1.5 in, 5'8") rows, a shaper's stated preferences rather than measured boards. Each is the `aggressive` bottom scaled vertically to those tip heights, nose and tail sides apart, with the deck carried on the reference thickness, within 0.031 in of it along the stringer. Read as a shaper reads rocker, from the bottom's lowest point near half the length (the STL's at 0.50), every preset's tips stand 0.015 to 0.025 in above its stated heights. Every nose, tail and fin setup builds on all three ([validation/board/rockerPresets.py](validation/board/rockerPresets.py), `tests/testRockerPresets.py`, `tests/testFins.py`).
+
+![The three rocker presets along the stringer beside the reference thruster's STL and Greenlight's table, their thickness, and the lower presets' thickness less the reference's](assets/surfboard/rockerPresets.png)
 
 ```python
 from pysurf import Surfboard
@@ -873,7 +875,7 @@ The δ-SPH validation runs in the tables above (Grilli's breaking point, the Sur
 - [X] The Surf Ranch pool's own peel, its crest at about 64.5° to the bar, run against the field's peel angle and the closed form's downline velocity (`validation/waveQuality/poolPeel.py`)
 - [ ] A peel angle on the pool's 64.5° reef that converges with resolution and meets the field's (64.7° at 16 particles per depth, 59.4° at 32)
 - [ ] A breaking tracker that registers every section's touchdown; at 32 particles per depth one section took a pocket in the splash-up for it
-- [ ] Replacement values for the `flat` and `medium` rocker presets, which put the deck below the bottom
+- [X] `flat` and `medium` rocker presets from Greenlight's table of typical rockers (retro fish 3.5 and 1.5 in, modern fish 4 and 2 in), the reference thruster's bottom scaled to them
 - [ ] The board riding the SPH wave: its motion from the water's forces, the water feeling the board
 - [ ] SGN breaking that dissipates as a plunging breaker does on a steep reef, bringing the reef train's reflection and transmission to the flume's. Kennedy et al.'s (2000) eddy viscosity and Kazolea and Ricchiuto's (2018) turbulent kinetic energy closure, as published, fail Blenkinsopp and Chaplin's reef and the Oregon State reef, and the two reefs pull the turbulent closure's coefficients opposite ways
 - [ ] Validate the shape of the splash-up against laboratory profiles of a breaking solitary wave
@@ -947,6 +949,8 @@ The annotated bibliography of the particle methods literature, with the DOIs of 
 - Scarfe, B.E., Elwany, M.H.S., Mead, S.T. & Black, K.P. (2003). The science of surfing waves and surfing breaks: a review. Scripps Institution of Oceanography Technical Report, <https://escholarship.org/uc/item/6h72j1fz>.
 - Elgar, S. & Guza, R.T. (1985). Observations of bispectra of shoaling surface gravity waves. *Journal of Fluid Mechanics* 161, 425-448. <https://doi.org/10.1017/S0022112085003007>
 - Fincham, A. & Pieszka, M. (2023). The effect of reef geometry on breaking wave shape: computational and field data comparative study. *Coastal Engineering Proceedings* 37, waves.28. <https://doi.org/10.9753/icce.v37.waves.28>
+- Greenlight Surf Co. Surfboard rocker and foil design, Greenlight surfboard design guide (table of typical rockers by board type: nose and tail rocker at the tips, the shaper's stated preferences). <https://greenlightsurfsupply.com/pages/surfboard-rocker-and-foil-design-greenlight-surfboard-design-guide>, accessed 2026-12-22.
+- Surfblanks Australia. Blank diagrams (natural rocker of each blank at the tips and at stations along it). <https://cdn.shopify.com/s/files/1/2994/9530/files/02-Surfblanks_Blank_Diagram_Book.pdf>, accessed 2026-12-22.
 
 ---
 

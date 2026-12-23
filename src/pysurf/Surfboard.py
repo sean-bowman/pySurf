@@ -108,7 +108,8 @@ class Surfboard:
         tailShape : str
             Tail shape preset: 'squash', 'round', 'pin', or 'fish' (default: 'round').
         rockerProfile : str
-            Rocker preset: 'flat', 'medium', or 'aggressive' (default: 'aggressive').
+            Rocker preset, bottom rocker at the nose and tail tips: 'flat' (3.5 and 1.5 in), 'medium' (4 and 2 in),
+            or 'aggressive' (the reference thruster, 5.22 and 2.70 in) (default: 'aggressive').
         finConfig : str
             Fin configuration: 'thruster', 'quad', 'single', or 'twin' (default: 'thruster').
 
@@ -225,47 +226,55 @@ class Surfboard:
                 
         # -- Rocker Profiles -- #
 
+        # 'aggressive' is fitted to the reference thruster's STL (bottom 5.22 in at the nose, 2.70 in at the tail);
+        # Greenlight's table of typical rockers gives a performance shortboard 5 and 2.5 in. 'medium' and 'flat' are
+        # that bottom scaled vertically, nose and tail sides apart, to the table's modern fish (4 and 2 in, 6'0") and
+        # retro fish (3.5 and 1.5 in, 5'8"): tip and midpoint heights by the ratio, angles by tan(new) = ratio * tan(old).
+        # Their decks carry the reference's thickness: tip heights the bottom's plus the reference's tip thickness,
+        # angles with the slope of the thickness kept; along the stringer the thickness stays within 0.031 in of the
+        # reference's. Heights are above the datum at the flat spot; every preset's bottom dips 0.015 to 0.025 in below
+        # it near half the length, so read from the lowest point the tips stand that much higher.
         match self.rockerProfile:
 
             case 'flat':
 
-                self.noseBottomRockerFt       = 0.5
-                self.tailBottomRockerFt       = 0.25
-                self.noseTopRockerFt          = 0.4
-                self.tailTopRockerFt          = 0.15
-                self.rockerFlatSpotFrac       = 0.40   # fraction of totalLength where flat spot (minimum) occurs
-                self.tailTopRockerAngle       = -10.0  # departure angle at tail tip, top surface
-                self.tailBottomRockerAngle    = -10.0  # departure angle at tail tip, bottom surface
-                self.noseTopRockerAngle       = 30.0   # arrival angle at nose tip, top surface
-                self.noseBottomRockerAngle    = 30.0   # arrival angle at nose tip, bottom surface
-                self.tailTopRockerMidY        = 0.025
-                self.tailBottomRockerMidY     = 0.025
-                self.noseTopRockerMidY        = 0.05
-                self.noseBottomRockerMidY     = 0.05
-                self.tailTopRockerMidAngle    = None
-                self.tailBottomRockerMidAngle = None
-                self.noseTopRockerMidAngle    = None
-                self.noseBottomRockerMidAngle = None
+                self.noseBottomRockerFt       = 0.2917  # 3.5 in
+                self.tailBottomRockerFt       = 0.125   # 1.5 in
+                self.noseTopRockerFt          = 0.3067
+                self.tailTopRockerFt          = 0.185
+                self.rockerFlatSpotFrac       = 0.40    # fraction of totalLength where the rocker sections meet
+                self.tailTopRockerAngle       = 1.58    # departure angle at tail tip, top surface
+                self.tailBottomRockerAngle    = -4.46   # departure angle at tail tip, bottom surface
+                self.noseTopRockerAngle       = 6.52    # arrival angle at nose tip, top surface
+                self.noseBottomRockerAngle    = 17.36   # arrival angle at nose tip, bottom surface
+                self.tailTopRockerMidY        = 0.2167
+                self.tailBottomRockerMidY     = 0.0417
+                self.noseTopRockerMidY        = 0.2335
+                self.noseBottomRockerMidY     = 0.0335
+                self.tailTopRockerMidAngle    = 1.68
+                self.tailBottomRockerMidAngle = -3.34
+                self.noseTopRockerMidAngle    = 0.02
+                self.noseBottomRockerMidAngle = 4.03
 
             case 'medium':
 
-                self.noseBottomRockerFt       = 2.5
-                self.tailBottomRockerFt       = 1.5
-                self.noseTopRockerFt          = 2.25
-                self.tailTopRockerFt          = 1.25
+                self.noseBottomRockerFt       = 0.3333  # 4 in
+                self.tailBottomRockerFt       = 0.1667  # 2 in
+                self.noseTopRockerFt          = 0.3483
+                self.tailTopRockerFt          = 0.2267
                 self.rockerFlatSpotFrac       = 0.40
-                self.tailTopRockerAngle       = -15.0
-                self.tailBottomRockerAngle    = -15.0
-                self.noseTopRockerAngle       = 50.0
-                self.noseBottomRockerAngle    = 50.0
-                self.tailTopRockerMidY        = 0.025
-                self.tailBottomRockerMidY     = 0.025
-                self.noseTopRockerMidY        = 0.05
-                self.noseBottomRockerMidY     = 0.05
-                self.tailTopRockerMidAngle    = None
-                self.tailBottomRockerMidAngle = None
-                self.noseTopRockerMidAngle    = None
-                self.noseBottomRockerMidAngle = None
+                self.tailTopRockerAngle       = 0.09
+                self.tailBottomRockerAngle    = -5.94
+                self.noseTopRockerAngle       = 9.03
+                self.noseBottomRockerAngle    = 19.66
+                self.tailTopRockerMidY        = 0.2306
+                self.tailBottomRockerMidY     = 0.0556
+                self.noseTopRockerMidY        = 0.2383
+                self.noseBottomRockerMidY     = 0.0383
+                self.tailTopRockerMidAngle    = 0.56
+                self.tailBottomRockerMidAngle = -4.45
+                self.noseTopRockerMidAngle    = 0.59
+                self.noseBottomRockerMidAngle = 4.60
 
             case 'aggressive':
 

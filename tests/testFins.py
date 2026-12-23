@@ -7,12 +7,10 @@ Roadmap item 11a's checks, set before the fins were built: the fins (pysurf.fins
 outputs for a coupling to the water (Surfboard.bottomHeight, massProperties, surfacePoints,
 signedDistance).
 
-    combinations    every nose, tail and fin setup with the rocker preset that builds a board:
-                    board and fins closed and wound outward; fin bases on the analytic bottom
-                    within 1e-9 ft and on the board mesh within 0.005 in; every other fin vertex
-                    below the bottom; bases at least 0.25 in inside the rail; no fin vertex inside
-                    another fin. The 'flat' and 'medium' rocker presets put the deck below the
-                    bottom at the nose and build no board, with or without fins
+    combinations    every nose, tail, rocker preset and fin setup: board and fins closed and
+                    wound outward; fin bases on the analytic bottom within 1e-9 ft and on the
+                    board mesh within 0.005 in; every other fin vertex below the bottom; bases at
+                    least 0.25 in inside the rail; no fin vertex inside another fin
     mass            the board's mass properties against trimesh's (two implementations, a
                     cross-check); the board and fins together against the sum of their parts
     fin volume      on a flat bottom, the mesh against the template's integral within 1 percent
@@ -46,7 +44,6 @@ from matplotlib.path import Path as PlanPath
 from scipy.spatial import cKDTree
 
 from pysurf import fins
-from pysurf.errors import GeometryError
 from pysurf.geometryTools import meshMassProperties
 from pysurf.Surfboard import Surfboard
 
@@ -79,12 +76,13 @@ def baseVertices(fin: dict) -> np.ndarray:
 # -- Every Combination -- #
 #----------------------------------------------------------------------#
 
+@pytest.mark.parametrize('rocker', ['flat', 'medium', 'aggressive'])
 @pytest.mark.parametrize('finConfig', ['thruster', 'twin', 'quad', 'single'])
-def testEveryBoardAndFinIsClosedAndTheFinsSitOnTheBottom(finConfig):
+def testEveryBoardAndFinIsClosedAndTheFinsSitOnTheBottom(finConfig, rocker):
 
     for nose, tail in itertools.product(('point', 'round', 'fish'), ('squash', 'round', 'pin', 'fish')):
-        board = smallBoard(noseShape = nose, tailShape = tail, rockerProfile = 'aggressive', finConfig = finConfig)
-        label = f'{nose} nose, {tail} tail, {finConfig}'
+        board = smallBoard(noseShape = nose, tailShape = tail, rockerProfile = rocker, finConfig = finConfig)
+        label = f'{nose} nose, {tail} tail, {rocker} rocker, {finConfig}'
         bodies = board.bodyMeshes(units = 'in')
         boardMesh = trimesh.Trimesh(bodies[0]['vertices'], bodies[0]['faces'], process = False, validate = False)
         assert closedAndOutward(bodies[0]['vertices'], bodies[0]['faces']), label
@@ -111,15 +109,6 @@ def testEveryBoardAndFinIsClosedAndTheFinsSitOnTheBottom(finConfig):
             finMeshes.append(trimesh.Trimesh(body['vertices'], body['faces'], process = False, validate = False))
         for first, second in itertools.permutations(range(len(finMeshes)), 2):
             assert not finMeshes[second].contains(finMeshes[first].vertices).any(), label
-
-@pytest.mark.xfail(raises = GeometryError, strict = True,
-                   reason = 'the preset puts the deck below the bottom at the nose; the presets need new values')
-@pytest.mark.parametrize('rocker', ['flat', 'medium'])
-def testTheFlatAndMediumRockerPresetsBuildABoard(rocker):
-
-    '''A known defect of the presets, before any fin: their deck rocker falls below the bottom rocker at the nose.'''
-
-    smallBoard(rockerProfile = rocker)
 
 @pytest.mark.parametrize('tailShape', ['round', 'squash'])
 def testTheFullResolutionFileLoadsAsClosedBodies(tailShape, tmp_path):

@@ -1,0 +1,74 @@
+{
+ "board": "default: 6 ft, 20 in wide, 2.5 in thick, point nose, round tail",
+ "presets": {
+  "flat": {
+   "statedTips": [
+    3.5,
+    1.5
+   ],
+   "noseAboveDatum": 3.5004,
+   "tailAboveDatum": 1.5,
+   "lowestAtFraction": 0.5035035035035036,
+   "lowestBelowDatum": 0.01528369800004202,
+   "noseAboveLowest": 3.515683698000042,
+   "tailAboveLowest": 1.515283698000042,
+   "greenlight": [
+    "retro fish, 5'8\"",
+    3.5,
+    1.5
+   ],
+   "thicknessLessReferenceLargest": 0.031098679646876626,
+   "volume_in3": 2193.5741565540334,
+   "volume_L": 35.946240092196966
+  },
+  "medium": {
+   "statedTips": [
+    4.0,
+    2.0
+   ],
+   "noseAboveDatum": 3.9996,
+   "tailAboveDatum": 2.0004,
+   "lowestAtFraction": 0.5035035035035036,
+   "lowestBelowDatum": 0.017683745804433028,
+   "noseAboveLowest": 4.017283745804433,
+   "tailAboveLowest": 2.018083745804433,
+   "greenlight": [
+    "modern fish, 6'0\"",
+    4.0,
+    2.0
+   ],
+   "thicknessLessReferenceLargest": 0.023437746421450356,
+   "volume_in3": 2194.7733109212018,
+   "volume_L": 35.965890711557634
+  },
+  "aggressive": {
+   "statedTips": [
+    5.22,
+    2.7
+   ],
+   "noseAboveDatum": 5.22,
+   "tailAboveDatum": 2.7,
+   "lowestAtFraction": 0.5065065065065064,
+   "lowestBelowDatum": 0.024510099506852553,
+   "noseAboveLowest": 5.2445100995068525,
+   "tailAboveLowest": 2.7245100995068525,
+   "greenlight": [
+    "shortboard, 6'2\"",
+    5.0,
+    2.5
+   ],
+   "thicknessLessReferenceLargest": 0.0,
+   "volume_in3": 2198.5234471938547,
+   "volume_L": 36.02734443466632
+  }
+ },
+ "referenceStl": {
+  "lowestAtFraction": 0.4965277777777778,
+  "tailStation": 1.0,
+  "tailAboveLowest": 2.4584769286471917,
+  "noseStation": 71.75,
+  "noseAboveLowest": 4.873352486627072,
+  "aggressiveBottomLessStlLargest_5to95": 0.27711641954593524,
+  "note": "aggressive is fitted to this board: a calibration"
+ }
+}
