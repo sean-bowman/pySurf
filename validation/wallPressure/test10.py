@@ -70,6 +70,7 @@ wetVolume = 0.25                                                                
 windowBefore, windowAfter = 0.02, 0.03                                          # [s] each impact's window about its peak
 timingBand, recordBand, convergenceBand = 0.02, 0.15, 0.05
 checkpointChunks = 10                                                           # 0.1 s of simulated time
+wallTags = ('friction', 'plates')                                               # records with --wallFriction, and with --plates as well
 allSensors = [1, 2, 3, 4, 5, 6]
 
 def runSettings(case: str, cells: int, soundSpeed: float, wallFriction: bool = False, plates: bool = False) -> dict:
@@ -277,6 +278,8 @@ def judge(case: str, record: dict, finer: dict | None = None) -> dict:
               'peaks': peaks, 'bands': bands, 'insideBand': inside,
               'peakOverMean': [None if p is None else p / stats['mean'] for p, stats in zip(peaks, spec['peakStatistics'])],
               'middlePeaks': record['middleImpactPeaks'][:4], 'recordError': rootMeanSquare(simulated - measured['filtered'][window]) / largest,
+              # What a sensor that never read anything would score on criterion C
+              'silentRecordError': rootMeanSquare(measured['filtered'][window]) / largest,
               'A': all(t is not None and abs(t) <= timingBand * spec['period'] for t in timing),
               'B': inside[0] and inside[1], 'pairedByTime': pairedByTime(case, record)}
     result['C'] = result['recordError'] <= recordBand
@@ -290,7 +293,7 @@ def judge(case: str, record: dict, finer: dict | None = None) -> dict:
 
 def compare() -> dict:
 
-    '''The criteria over the records there are, the judged spacing's verdicts, and the readings at the others.'''
+    '''The criteria over the records there are, the judged spacing's verdicts, and the readings at the others and with the walls' drag (`wallTags`).'''
 
     readings = {}
     for case in reference['cases']:
@@ -307,6 +310,11 @@ def compare() -> dict:
         doubled = readRecord(f'test10_{case}_{middleCells}_doubleSound')
         if doubled is not None:
             caseReadings['doubleSound'] = judge(case, doubled)
+        for tag in wallTags:
+            tagged = {cells: readRecord(f'test10_{case}_{cells}_{tag}') for cells in (coarseCells, middleCells, judgedCells)}
+            for cells, finerCells in ((coarseCells, middleCells), (middleCells, judgedCells), (judgedCells, None)):
+                if tagged[cells] is not None:
+                    caseReadings[f'{cells}_{tag}'] = judge(case, tagged[cells], tagged.get(finerCells))
         if judgedCells in caseReadings and middleCells in caseReadings and 'D' in caseReadings[middleCells]:
             verdict = caseReadings[judgedCells]
             verdict['D'] = caseReadings[middleCells]['D']

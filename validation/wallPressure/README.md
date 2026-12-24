@@ -31,7 +31,7 @@ The criteria were set before any run, on 2026-12-22 and for the plates on 2026-1
 | plates, roll | sensors 2 and 6, plates 20 mm apart, L / 242 | linear theory between plates | 0.44 and 0.48 percent RMS of the theory's largest | 5 percent | pass |
 | 30d A to D | four cases, L / 1936 | SPHERIC test 10 | no run at L / 1936 | see [Criteria](#criteria) | none |
 
-The rolling frame, the walls' pressure in it and the probes reproduce linear theory within 2 percent RMS. Test 10 has no verdict: its criteria are judged at L / 1936, which has not been run. The runs at L / 484 miss criterion A, the impacts' timing, in all four cases, so the model is not validated for impact pressure.
+The rolling frame, the walls' pressure in it and the probes reproduce linear theory within 2 percent RMS. Test 10 has no verdict: its criteria are judged at L / 1936, which has not been run. At L / 484 and L / 968 every run misses criterion A, the impacts' timing, and the peaks fall outside their bands in all but one, so the model is not validated for impact pressure. [Results](#results) gives the readings.
 
 ## The tank
 
@@ -136,7 +136,7 @@ The roll is about plus and minus 4 degrees in every record. An impact is a run o
 | roofWater | 9.30 m/s | 95 m/s | 92,444; 369,776; 1,481,040 |
 | roofOil | 11.35 m/s | 115 m/s | 92,444; 369,776; 1,481,040 |
 
-Spacings are L / 484, 968 and 1936 (1.86, 0.93 and 0.465 mm; H/dx 50, 100 and 200 at the low fill), so the tank holds whole cells. Each case runs at all three with its c0, and at L / 968 with twice its c0; L / 968 also keeps the fluid every 10 ms within 0.1 s of each measured impact. Each run ends 0.3 s after the representative run's fourth impact.
+Spacings are L / 484, 968 and 1936 (1.86, 0.93 and 0.465 mm; H/dx 50, 100 and 200 at the low fill), so the tank holds whole cells. Every case has run at L / 484, and all but roof oil at L / 968. L / 1936 and L / 968 at twice c0 have not: by the finished runs' step rates they need about 220 and 58 hours on an RTX 2070 SUPER. L / 968 also keeps the fluid every 10 ms within 0.1 s of each measured impact. Each run ends 0.3 s after the representative run's fourth impact.
 
 ### Criteria
 
@@ -153,13 +153,33 @@ The rig's acquisition delays one channel against another by up to 0.5 ms (Part 0
 
 ### Results
 
-None at the judged spacing. `test10.py compare` reads them from the L / 484, 968 and 1936 records and the runs at twice c0.
+Readings, not verdicts: the criteria are judged at L / 1936. `test10.py compare` reads them from the records. Each measured impact is paired with the particles' impact nearest it within a quarter period; a dash marks an impact with none. *Friction* is no-slip on the floor, roof and end walls; *drag* adds the front and back walls.
+
+| Case | Walls | L / | Impacts 1 to 4 off the measured [T] | Peaks 1 to 4 [mbar] | Record, percent RMS | Change to L / 968, percent RMS |
+| --- | --- | --- | --- | --- | --- | --- |
+| Lateral water | free slip | 484 | -0.009, -0.001, +0.008, -- | 191.6, 43.5, 19.1, -- | 8.6 | 10.0 |
+| Lateral water | free slip | 968 | -0.007, -0.016, +0.001, -- | 217.3, 23.2, 48.8, -- | 10.9 | -- |
+| Lateral oil | free slip | 484 | -0.062, -0.057, -0.039, -0.062 | 155.4, 14.2, 9.6, 16.1 | 31.2 | 26.2 |
+| Lateral oil | free slip | 968 | -0.061, -0.033, +0.189, -0.062 | 106.1, 14.9, 16.4, 12.0 | 32.2 | -- |
+| Lateral oil | friction | 484 | -0.046, -0.051, -0.039, -0.033 | 137.8, 18.2, 10.6, 11.2 | 30.4 | -- |
+| Lateral oil | friction and drag | 484 | -0.005, -0.005, +0.007, +0.025 | 9.6, 11.4, 9.6, 9.1 | 14.1 | 2.7 |
+| Lateral oil | friction and drag | 968 | +0.001, +0.003, +0.012, +0.025 | 10.0, 12.4, 9.6, 9.0 | 15.4 | -- |
+| Roof water | free slip | 484 | +0.006, -0.026, --, -- | 35.8, 51.6, --, -- | 10.6 | 2.4 |
+| Roof water | free slip | 968 | -0.015, -0.034, --, -- | 105.0, 24.5, --, -- | 10.9 | -- |
+| Roof oil | free slip | 484 | -0.068, --, --, -0.054 | 54.5, --, --, 15.4 | 12.2 | -- |
+
+**Criterion C is weak in three of the four cases.** The record is near zero between impacts, so a sensor that never read anything would score 14.7 percent RMS on lateral water, 10.9 on roof water and 11.3 on roof oil, all inside the 15 percent band. Roof water at L / 968 scores the same 10.9 percent as silence, and roof oil at L / 484 scores worse. By this measure neither run does better at the roof sensor than no run at all, whatever the band says. On lateral oil silence scores 30.6 percent, and there the criterion separates the runs: free slip and friction alone do no better than silence, and friction with drag halves it.
+
+- **Lateral water.** The first three impacts are within 0.02 T at both spacings. The fourth stays under the impact threshold. The first peak is five to six times the 102 runs' median. The record moves 10 percent RMS from L / 484 to L / 968, so it is not converged.
+- **Lateral oil.** The front and back walls set the timing. Without their drag the oil arrives 0.03 to 0.06 T early and its first peak is 106 to 155 mbar against 6.8. With it the first three impacts are within 0.012 T, the fourth is 0.025 T late, and the peaks come down to 9 to 12.4 mbar, still above their bands. The record moves 2.7 percent RMS from L / 484 to L / 968, so resolution does not explain the rest of the excess; its cause is not known.
+- **Roof water.** The first two impacts reach sensor 3 and the third and fourth do not, at both spacings. The scheme's budget at L / 242 (`rollEnergy.py`) shows where the energy goes: by 5.58 s the roll has put in 194 J per meter of width, the wave holds 36 and the scheme has lost 157, of which density diffusion takes 67 percent, viscosity 26 and the walls 7. The wave peaks at 58 J/m near 2.7 s; after that the scheme loses more than the roll puts in.
+- **Roof oil.** At L / 484 with free slip the oil strikes the roof a full period before the measured first impact, and nothing reaches the sensor at the second and third.
 
 ## Limits of the model
 
 - **Single phase.** The lateral water impact traps air and breaks; the model has no air to cushion it. The package says the roof impacts trap none ("maybe more appropriate for monophasic models").
 - **Two dimensions.** The tank's front and back walls, b = 62 mm apart, add viscous damping the judged 2D runs lack. Their laminar Stokes layers alone damp a standing wave at zeta = sqrt(nu / 2 omega) / b of critical (an estimate): 3.5 percent for the oil at T1 and 4.0 percent at the lateral oil's period, against 0.5 percent for water. At resonance that is enough to change when the oil first reaches the roof.
-- **Viscosity.** The scheme's artificial viscosity acts as about alpha h c0 / 8: for water at L / 1936 and c0 = 55 to 95 m/s, 1.0e-4 to 1.7e-4 m^2/s, two orders of magnitude above water's own and above the oil's 5e-5. The oil runs carry alpha 0.
+- **Viscosity.** The scheme's artificial viscosity acts as about alpha h c0 / 8: for water at L / 1936 and c0 = 50 to 95 m/s, 0.9e-4 to 1.7e-4 m^2/s, two orders of magnitude above water's own and above the oil's 5e-5. The oil runs carry alpha 0.
 
 ## Figures
 
@@ -168,8 +188,10 @@ None at the judged spacing. `test10.py compare` reads them from the L / 484, 968
 - `pm30d_setup`: the tank, its sensors, fills and pivot; each case's roll with its measured impacts.
 - `pm30c_linearRoll`: the dynamic pressure at sensors 2 and 6 against linear theory at both spacings, and the particles less the theory against 5 percent of the theory's largest.
 - `pm30_plates`: a flow from rest between plates against its closed form, and the gentle roll at sensor 2 between plates 62 and 20 mm apart against linear theory with and without them.
-- `pm30d_records`: each case's sensor record against the representative run, at 1 ms with the impacts marked (A), and low-passed over the judged window (C).
+- `pm30d_records`: each case's sensor record against the representative run, at 1 ms with the impacts marked (A), and low-passed over the judged window (C) with the score of a silent sensor.
 - `pm30d_peaks`: each case's first four peaks at every spacing against the 102 runs (B), with the face's middle point.
+- `pm30d_walls`: the cases run with the walls' friction and drag, their low-passed records and first four peaks beside the free slip run's.
+- `pm30d_energy`: the roof water run's energy at L / 242, put in, held and lost, and the losses by part of the scheme.
 - `pm30d_impacts`: every impact at 50 microseconds, the particles' impact nearest each measured one in time against the representative run.
 - `pm30d_frames_<case>`: the fluid near the sensor around each impact at L / 968, colored by speed.
 
@@ -189,8 +211,11 @@ python plateFlow.py start                     # the front and back walls: from r
 python plateFlow.py roll --gap 0.062          # and still, and both at --gap 0.02; 7 minutes each
 python plateFlow.py compare                   # the plates' criteria over the records
 python test10.py lateralWater --cells 484 --soundSpeed 40 --tag speed            # the speed reading, each case
-python test10.py lateralWater --cells 1936 --soundSpeed 55 --checkpoint lw.pkl   # the judged run, each case
+python test10.py lateralWater --cells 1936 --soundSpeed 50 --checkpoint lw.pkl   # the judged run, each case
+python test10.py lateralOil --cells 484 --soundSpeed 60 --wallFriction --plates --tag plates    # with the walls' friction and drag
 python test10.py compare                      # A to D over the records
+python rollEnergy.py run roofWater            # the energy budget at L / 242, about 20 minutes
+python rollEnergy.py compare                  # the input, the loss and its shares
 python plotReadings.py --frames <folder>      # the figures, into temp/wallPressure
 ```
 

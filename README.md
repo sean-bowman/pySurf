@@ -348,6 +348,8 @@ DualSPHysics's settings do not close the gap. Carried into pySurf (c0 = 20 $\sqr
 
 A regular train breaking over Blenkinsopp and Chaplin's (2008) reef (`validation/waveMaker/reefTrain.py`) also breaks higher than its flume. The absorbing piston sends in the flume's incident height to within 0.2%, and the water stays in order through 12 periods with the continuity correction on. The waves turn vertical 0.26 to 0.42 $d$ seaward of the crest, over 6% more water than the flume's two indices give, but stand 30 to 37% taller. Their crests rise 0.10 to 0.13 $d$ above still water, about the flume's whole $H_b$ of 0.121 $d$; the troughs ahead, 0.047 to 0.056 $d$ below still water, make the excess. The paper has no gauge over the reef to say which the flume shared. 128 and 256 particles per depth agree within the wave-to-wave scatter, and so does the run without the continuity correction, so neither resolution nor the correction explains the gap. Reading the face's slope over two spacings instead of six moves the indices only to +21% and +32%. Blenkinsopp and Chaplin's own indices sit below most of the plane-slope data they plot (about 1.0 to 1.3 for $H_b/h_b$ and 1.1 to 1.8 for $H_b/H_0$ at their steepness), and `ReefOverturn`'s boundary element breaking read $H_b/h_b$ of 0.99 to 1.26 on the same flume. The model lies inside that spread, a cross-check, not validation. The breaking point on steep reef faces therefore stays unvalidated, and probably high. The 256 run, 1.39 million fluid particles, took 12.3 hours for 12 periods on an RTX 2070 Super.
 
+The particle model is not validated for the pressure of an impact. `WcsphSolver.attachRoll` rolls a closed tank and `attachProbes` reads its walls; `validation/wallPressure/` runs SPHERIC's test 10, a 0.9 m tank rolled until the water strikes its walls and roof. A gentle roll follows linear theory within 1.05 and 1.62% RMS at two sensors. Under impact, at 484 and 968 particles along the tank against the 1936 the criteria are set for, every run misses at least one impact's timing and the first peaks run up to six times the 102 laboratory runs' median for water. For the viscous oil the narrow tank's front and back walls matter most: with their laminar drag on (`SimulationConfig.plateGap`) the first three impacts come within 0.012 of a roll period, and the peaks still stand 40 to 90% over the measured medians ([animation](examples/wallPressure/lateralOilWalls.mp4)).
+
 The animations in `examples/breakingWave/`:
 
 - [reefFlat.mp4](examples/breakingWave/reefFlat.mp4): the figure above in motion, the 64 and 128 runs over the flat with the gauge records.
@@ -689,6 +691,9 @@ python -m pysurf.WaterSim   # Run default sloshing tank
 | `chamberTheory` | Linear theory of a pneumatic chamber behind a thin lip (Porter 2025, revisiting Evans and Porter 1995): scattering and radiation coefficients by Galerkin's method over the gap under the lip, the chamber's pressure, and the efficiency for a turbine with the air's compressibility. Reproduces Porter's Table 1 within 4.1e-5 and his figures 2, 4 and 5 within medians of 2e-3 and 2e-4; fails as set on his figure 3, drawn with another turbine scaling ([validation/bemGenerators/](validation/bemGenerators/README.md#chamber-theory)) |
 | `bemChamber` | A pneumatic chamber in the boundary element model: a lip piercing the surface splits the sea from a chamber that the right wall closes, all on one closed boundary, with the chamber's pressure imposed or set by a linear turbine with the air's compressibility. Against Porter's linear theory: scattering passes at $Kh$ = 0.8 to 2.5 ($E$ within 0.023, $|p_i|$ within 2.0%); radiation passes at 0.8 and 1.5 and fails as set at 2.5 (-4.9%), an error that falls in proportion to the lip's thickness, which the theory leaves out; the energy balance fails as set (1.6e-4 to 7.7e-4 of the energy against 1e-4) ([validation/bemGenerators/](validation/bemGenerators/README.md#chamber-in-the-boundary-element-model)) |
 | `surfacePressure` | A pressure on the particle model's free surface (`WcsphSolver.attachSurfacePressure`) with no surface detection: each particle takes both pressures of its pairs over the pressure above it (Zhang et al. 2024); the water's mass in a stretch of the channel. Fails its validation as set under a long patch, 4.7 percent under the closed form (band 3); within 2.7 percent rms of the boundary element model under short patches ([validation/particleGenerators/](validation/particleGenerators/README.md#open-water)) |
+| `rollingTank` | A tank rolled about a horizontal axis, solved in its own axes (`WcsphSolver.attachRoll`): the roll from a record or a harmonic, the turned gravity and the frame's Euler, centrifugal and Coriolis terms |
+| `sloshingTheory` | Linear potential flow in a rectangular tank rolled about its floor's center, with or without the drag of its front and back walls: the reference the rolling frame is judged against |
+| `plateDrag` | The laminar drag of two plates a gap apart on a flow between them, from the flow's history: a flume's or tank's front and back walls, which a 2D run leaves out (`SimulationConfig.plateGap`) |
 | `particleGenerator` | The pneumatic generator's air network over chambers of particles, the tanks side by side in one solver. Not validated; against the boundary element model it passes at a tenth of the pool's pressure and fails as set at 6 kPa, its wave settling 16.5 percent low as the water returning under the lip separates ([validation/particleGenerators/](validation/particleGenerators/README.md#chamber-and-generator)) |
 | `constants` | Gravity; water's density, viscosity and surface tension at any temperature and salinity (`Water`); dry air's gas constant and heat ratio, and the standard atmosphere |
 
@@ -726,6 +731,7 @@ repo_root/
 │   ├── surfaceWave/                 Breaking wave animation, free-surface model
 │   ├── reefBreak/                   Swell over a reef animation, free-surface model
 │   ├── reefOverturn/                A reef overturn at jet impact
+│   ├── wallPressure/                Oil in a rolled tank with and without its front and back walls' drag, 2D GPU SPH
 │   └── openFoam/                    OpenFOAM guide and breaking-wave cases (cross-checks)
 ├── tests/                           pytest suite; `-m slow` runs the validation cases
 ├── tools/exportFields.py            A run's fields on a grid, from a frame or a checkpoint, as .vti or .npz
@@ -741,6 +747,7 @@ repo_root/
 ├── validation/bemGenerators/        The boundary element model's generators: a surface pressure, a moving bed and piston, the air network and a chamber behind a lip
 ├── validation/particleGenerators/   The particle model's surface pressure, pneumatic generator and rising bed against a closed form, Hammack's block and the boundary element model
 ├── validation/runup/                The 77 solitary-wave runs of Synolakis's (1987) table 1 on his smooth beach, with and without bed friction, and the particle model's free-slip runup at three of them
+├── validation/wallPressure/         A closed tank rolled until its water strikes the walls and roof: linear theory, the walls' friction and drag, and SPHERIC test 10's impact pressures
 ├── validation/sgnIrregular/         Irregular seas and wave groups in the SGN model: the source and absorbers on a flat bed, and the GLOBEX flume's 1:80 beach
 ├── validation/sgnReefBreaking/      The SGN model's breaking closures on Blenkinsopp and Chaplin's reef and the Oregon State reef, and the exact linear reflection of the first
 │
@@ -794,6 +801,9 @@ repo_root/
         ├── chamberTheory.py         Linear theory of a chamber behind a lip (Porter 2025)
         ├── bemChamber.py            The chamber behind a lip in the boundary element model
         ├── surfacePressure.py       A pressure on the particle model's free surface
+        ├── rollingTank.py           A tank's roll and its frame's forces
+        ├── sloshingTheory.py        Linear sloshing in a rolling rectangular tank
+        ├── plateDrag.py             Drag of a narrow tank's front and back walls
         ├── particleGenerator.py     The pneumatic generator over chambers of particles
         ├── waveBreaking.py          Free surface, breaking point, runup
         ├── waveQuality.py           Peel angle and speeds, ride, shoulder, vortex ratio, skewness and asymmetry
@@ -878,6 +888,7 @@ The δ-SPH validation runs in the tables above (Grilli's breaking point, the Sur
 - [ ] SGN breaking that dissipates as a plunging breaker does on a steep reef, bringing the reef train's reflection and transmission to the flume's. Kennedy et al.'s (2000) eddy viscosity and Kazolea and Ricchiuto's (2018) turbulent kinetic energy closure, as published, fail Blenkinsopp and Chaplin's reef and the Oregon State reef, and the two reefs pull the turbulent closure's coefficients opposite ways
 - [ ] Validate the shape of the splash-up against laboratory profiles of a breaking solitary wave
 - [ ] A breaking-height reference on steep reef faces firmer than flume video. On Quiroga and Cheung's (2013) reef both models fail high against the video but the boundary element model agrees with the flume's gauges; the thesis's gauge figures for the 0, 0.2 and 0.3 m flats. On Blenkinsopp and Chaplin's (2008) reef the SPH train breaks 30 to 37% high against indices that sit below most plane-slope data; the SPH wave just before breaking, handed to the boundary element model and read by the same tracker, would separate the reading from the solver
+- [ ] Impact pressures that meet SPHERIC test 10's. Water loses the third and fourth roof impacts, first peaks overshoot, and the oil's stay high with every wall's drag on (`validation/wallPressure/`)
 - [X] Bed friction in the swash, smooth-wall or Manning, with the breaking runup checked against Synolakis's (1987) table 1 (`bedFriction`)
 - [X] Irregular seas and wave groups in the SGN model, with their bound long waves and absorbing ends, against the GLOBEX flume's JONSWAP seas (`SpectralSource`)
 - [ ] Long waves under wave groups on a beach. GLOBEX's bichromatic groups fail their infragravity heights, and a finer grid makes it worse: the model's surf zone sends offshore a long wave that does not repeat from one group to the next. An SGN model with the same switch has matched such long waves on a 1:35 beach (validation/sgnIrregular), so pySurf's breaking switch is the first place to look

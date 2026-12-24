@@ -18,13 +18,15 @@ host; a dam break in test 10's scheme leaves fluid on the tank's faces without i
 quarter spacing of them with it. The energy budget closes in the rolling tank with the standoff
 force on, on the host and on the device, and its frame work in a tank held at an angle is the turned
 gravity's. The walls' friction runs alike on the three paths, and the energy budget and a scheme
-without viscosity refuse it.
+without viscosity refuse it. Water lying level in the ground while its tank is tilted holds no wave energy
+by the budget study's split (`validation/wallPressure/rollEnergy.py`).
 
 Sean Bowman [12/22/2026]
 
 '''
 
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -470,3 +472,26 @@ def testTheEnergyBudgetAndAnInviscidSchemeRefuseTheWallsFriction():
         solver.trackEnergy()
     with pytest.raises(ValueError, match = 'kinematicViscosity'):
         solverFor(boundary, particles, 'numpy', wallFriction = True)
+
+def testLevelWaterInATiltedTankHoldsNoWaveEnergy(monkeypatch):
+
+    # The split's level potential against the centroid of level water found by quadrature
+    folder = Path(__file__).resolve().parents[1] / 'validation' / 'wallPressure'
+    monkeypatch.syspath_prepend(str(folder))
+    rollEnergy = pytest.importorskip('rollEnergy')
+    spec = rollEnergy.test10.reference['cases']['roofWater']
+    spacing = rollEnergy.tankSpacing(242)
+    depth, length = rollEnergy.latticeDepth(spec['fill'], spacing), rollEnergy.tankLength
+    angles = np.radians([0.0, 1.0, -2.5, 4.0])
+    x = (np.arange(20000) + 0.5) / 20000 * length - 0.5 * length
+    tops = depth - np.tan(angles)[:, None] * x
+    centers = np.stack([(x * tops).mean(axis = 1), (0.5 * tops**2).mean(axis = 1)]) / depth
+    columns = {name: np.zeros(len(angles)) for name in [*rollEnergy.stateColumns, *energyTerms]}
+    columns.update(angle = angles, centerX = centers[0], centerY = centers[1], time = np.arange(len(angles)))
+    parts = rollEnergy.split({'case': 'roofWater', 'spacing': spacing, 'columns': columns})
+    potential = 998.0 * constants.gravity * length * depth**2 / 2
+    assert np.max(np.abs(parts['wave'])) < 1e-8 * potential
+    # Lifting the water's center by a millimeter holds the lift's work
+    columns['centerY'] = centers[1] + np.array([0.0, 1e-3, 1e-3, 1e-3])
+    lifted = rollEnergy.split({'case': 'roofWater', 'spacing': spacing, 'columns': columns})['wave'][1:]
+    assert np.allclose(lifted, 998.0 * constants.gravity * length * depth * 1e-3 * np.cos(angles[1:]), rtol = 1e-6)

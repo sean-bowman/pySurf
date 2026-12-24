@@ -12,9 +12,15 @@ Figures of the wall pressure records in results/ (or the folder PYSURF_VALIDATIO
   against its closed form, and the gently rolled tank between plates 62 and 20 mm apart against
   linear theory with and without them;
 - pm30d_records.png: each case's sensor record against the representative run, at 1 ms with the
-  impacts marked (criterion A) and low-passed at 20 Hz over the judged window (criterion C);
+  impacts marked (criterion A) and low-passed at 20 Hz over the judged window (criterion C), with the
+  score a sensor that never read anything would get;
 - pm30d_peaks.png: each case's first four peaks against the 102 runs (criterion B) at every
   spacing on record, with the face's middle point alone;
+- pm30d_walls.png: the cases run with friction on the floor, roof and ends and with the front and
+  back walls' drag as well: the low-passed record and the first four peaks of each beside the free
+  slip run's;
+- pm30d_energy.png: the roll's input, the energy the wave holds and the losses by term
+  (rollEnergy.py), and the loss with the scheme's dissipation changed;
 - pm30d_impacts.png: every impact at 50 microseconds, the particles' impact nearest each measured
   one in time against the representative run, each drawn about its own peak;
 - pm30d_frames_<case>.png: the fluid near the sensor around each impact, colored by speed, from a
@@ -49,6 +55,7 @@ from pysurf import palette
 
 import linearRoll
 import plateFlow
+import rollEnergy
 import sphericTest10
 import test10
 
@@ -57,15 +64,20 @@ caseLabels = {'lateralWater': 'Lateral water', 'lateralOil': 'Lateral oil', 'roo
               'roofOil': 'Roof oil'}
 spacingColors = {1936: named['accentText'], 968: named['green'], 484: named['textMuted']}
 measuredColor, doubledColor, markerColor = named['blue'], named['orange'], named['red']
+# The walls figure's records: suffix, label, color and line
+wallRecords = (('484', 'free slip, L / 484', named['textMuted'], '-'), ('484_friction', 'floor, roof and ends, L / 484', named['orange'], '-'),
+               ('484_plates', 'and front and back, L / 484', named['green'], '-'), ('968_plates', 'and front and back, L / 968', named['accentText'], '--'))
 figureWidth, dpi = 14.0, 150                                                    # [in], [dots per inch]
 mbar = 100.0                                                                    # [Pa]
 # The panel each frame series shows, (x0, x1, y0, y1) in the tank's axes [m]: the left wall's foot or the left roof corner
 frameBoxes = {'lateral': (-halfLength, -0.05, 0.0, 0.30), 'roof': (-halfLength, -0.05, tankHeight - 0.30, tankHeight)}
 frameOffsets = (-0.06, -0.03, 0.0, 0.03)                                        # [s] about each impact
 
-def verdict(passes: bool) -> str:
-    '''The word a figure gives a criterion's outcome.'''
-    return 'pass' if passes else 'fails'
+def verdict(passes: bool, record: dict) -> str:
+    '''The word a figure gives a criterion's outcome: a verdict at the judged spacing, a reading at a coarser one.'''
+    if record['cells'] == test10.judgedCells:
+        return 'pass' if passes else 'fails'
+    return f'{"inside" if passes else "outside"} at L / {record["cells"]}'
 
 def save(figure, out: Path, name: str) -> None:
     '''Write one figure as PNG and close it.'''
@@ -290,8 +302,8 @@ def recordsFigure(options: argparse.Namespace) -> None:
         raw.plot(record['impactTimes'][:4], np.array(record['impactPeaks'][:4]) / mbar, 'v',
                  color = recordColor(label, record), markersize = 6)
         timing = ', '.join('none' if t is None else f'{t:+.3f}' for t in reading['timingErrorsOverPeriod'])
-        raw.set_title(f'{caseLabels[case]}, sensor {spec["sensor"]}: impacts {timing} T from the measured '
-                      f'(A, band 0.02 T): {verdict(reading["A"])}', fontsize = 10)
+        raw.set_title(f'{caseLabels[case]}, sensor {spec["sensor"]}: impacts {timing} T off '
+                      f'(A, 0.02 T): {verdict(reading["A"], record)}', fontsize = 10)
         raw.set_ylabel('pressure [mbar]')
         raw.legend(loc = 'upper left', fontsize = 8)
         smooth = axes[row, 1]
@@ -304,8 +316,8 @@ def recordsFigure(options: argparse.Namespace) -> None:
             filtered = lowPass(sensorPressures(other), test10.recordInterval, test10.cutoff)
             smooth.plot(otherTimes[inWindow], filtered[inWindow] / mbar, color = recordColor(otherLabel, other),
                         linewidth = 1.2 if other is record else 0.8, label = otherLabel)
-        smooth.set_title(f'Low-passed at 20 Hz: {100 * reading["recordError"]:.1f} % RMS of the measured largest '
-                         f'(C, band 15 %): {verdict(reading["C"])}', fontsize = 10)
+        smooth.set_title(f'Low-passed at 20 Hz: {100 * reading["recordError"]:.1f} % RMS, silence {100 * reading["silentRecordError"]:.1f} '
+                         f'(C, 15 %): {verdict(reading["C"], record)}', fontsize = 10)
         smooth.legend(loc = 'upper left', fontsize = 8)
         if row == len(cases) - 1:
             raw.set_xlabel('time [s]')
@@ -348,7 +360,7 @@ def peaksFigure(options: argparse.Namespace) -> None:
             peaks = record['impactPeaks'][:4]
             x = np.arange(1, len(peaks) + 1) + 0.24 + 0.07 * index
             color = recordColor(label, record)
-            axes.plot(x, np.array(peaks) / mbar, 'o', color = color, markersize = 6, label = f'particles, {label}', zorder = 6)
+            axes.plot(x, np.array(peaks) / mbar, 'o', color = color, markersize = 6, label = f'particles, {label.split(",")[0]}' + (', c0 doubled' if 'twice' in label else ''), zorder = 6)
             if index == 0:
                 middles = record['middleImpactPeaks'][:4]
                 axes.plot(np.arange(1, len(middles) + 1) + 0.24, np.array(middles) / mbar, 'o', markerfacecolor = 'none',
@@ -357,8 +369,8 @@ def peaksFigure(options: argparse.Namespace) -> None:
         axes.set_xticks([1, 2, 3, 4], ['impact 1', 'impact 2', 'impact 3', 'impact 4'])
         axes.set_xlim(0.5, 4.75)
         axes.set_ylabel('peak [mbar]')
-        axes.set_title(f'{caseLabels[case]}: impacts 1 and 2 inside the 102 runs\' 5th to 95th percentiles '
-                       f'(B): {verdict(reading["B"])}', fontsize = 10)
+        axes.set_title(f'{caseLabels[case]}: first two peaks, 5th to 95th percentile '
+                       f'(B): {verdict(reading["B"], records[0][1])}', fontsize = 10)
     for axes in list(grid.flat)[len(cases):]:
         axes.set_visible(False)
     # One legend for the four panels: the labels of the panel with the most records
@@ -370,6 +382,93 @@ def peaksFigure(options: argparse.Namespace) -> None:
                 color = named['textMuted'])
     figure.tight_layout(rect = (0, 0.08, 1, 1))
     save(figure, options.out, 'pm30d_peaks.png')
+
+def wallsFigure(options: argparse.Namespace) -> None:
+
+    '''Each case run with the walls' drag: its low-passed records and first four peaks beside the free slip run's.'''
+
+    cases = [case for case in caseLabels if any(readRecord(f'test10_{case}_{suffix}') is not None for suffix, *_ in wallRecords[1:])]
+    if not cases:
+        print('walls: no records with the walls\' drag, figure skipped')
+        return
+    figure, axes = plt.subplots(len(cases), 2, figsize = (figureWidth, 4.2 * len(cases) + 0.3), squeeze = False,
+                                gridspec_kw = {'width_ratios': [1.9, 1.0]})
+    for (smooth, peaks), case in zip(axes, cases):
+        spec, measured = test10.reference['cases'][case], test10.representative(case)
+        window = measured['times'] <= spec['impactTimes'][3] + 0.2
+        smooth.plot(measured['times'][window], measured['filtered'][window] / mbar, color = measuredColor, linewidth = 2.0,
+                    label = 'representative run')
+        for k, stats in enumerate(spec['peakStatistics']):
+            peaks.fill_between([k + 0.6, k + 1.4], stats['p5'] / mbar, stats['p95'] / mbar, color = measuredColor, alpha = 0.3,
+                               linewidth = 0, label = '102 runs, 5th to 95th percentile' if k == 0 else None)
+        shown = [(place, *wall) for place, wall in enumerate(wallRecords) if readRecord(f'test10_{case}_{wall[0]}') is not None]
+        for place, suffix, label, color, line in shown:
+            record = readRecord(f'test10_{case}_{suffix}')
+            reading = test10.judge(case, record)
+            times = np.array(record['recordTimes'])
+            inWindow = times <= spec['impactTimes'][3] + 0.2
+            filtered = lowPass(sensorPressures(record), test10.recordInterval, test10.cutoff)
+            smooth.plot(times[inWindow], filtered[inWindow] / mbar, line, color = color, linewidth = 1.2,
+                        label = f'{label}: {100 * reading["recordError"]:.1f} % RMS')
+            # Each measured impact with the record's own nearest it in time
+            found = [(k + 1, peak) for k, peak in enumerate(reading['pairedByTime']['peaks']) if peak is not None]
+            peaks.plot([k + 0.13 * (place - 1.5) for k, _ in found], [peak / mbar for _, peak in found],
+                       'D' if line == '--' else 'o', color = color, markersize = 6, linestyle = 'none')
+        smooth.set_title(f'{caseLabels[case]}, sensor {spec["sensor"]}, low-passed at 20 Hz (C, band 15 %; silence scores {100 * reading["silentRecordError"]:.1f} %)', fontsize = 10)
+        smooth.set_xlabel('time [s]')
+        smooth.set_ylabel('pressure [mbar]')
+        smooth.legend(loc = 'best', fontsize = 8)
+        peaks.set_yscale('log')
+        peaks.set_xticks([1, 2, 3, 4])
+        peaks.set_xlabel('measured impact')
+        peaks.set_ylabel('peak [mbar]')
+        peaks.set_title('Unfiltered peaks (B: the first two inside)', fontsize = 10)
+        peaks.legend(loc = 'upper right', fontsize = 8)
+    figure.tight_layout()
+    save(figure, options.out, 'pm30d_walls.png')
+
+def energyFigure(options: argparse.Namespace) -> None:
+
+    '''The budget of the roof water run: input, wave and losses, the losses by group, and the loss at each setting.'''
+
+    plain = readRecord('rollEnergy_roofWater_242')
+    if plain is None:
+        print('energy: no roof water budget, figure skipped')
+        return
+    impactTimes = test10.reference['cases']['roofWater']['impactTimes'][:4]
+    parts = rollEnergy.split(plain)
+    others = [(tag, label, color, readRecord(f'rollEnergy_roofWater_242_{tag}')) for tag, label, color in (
+        ('halfDiffusion', 'half the density diffusion', named['orange']), ('noDiffusion', 'no density diffusion', named['red']),
+        ('noAlpha', 'no artificial viscosity', named['purple']))]
+    others = [other for other in others if other[3] is not None]
+    figure, axes = plt.subplots(1, 3 if others else 2, figsize = (figureWidth, 4.6), squeeze = False)
+    balance, terms = axes[0, :2]
+    for series, label, color in ((parts['input'], 'put in by the roll', named['text']), (parts['loss'], 'lost', named['red']),
+                                 (parts['wave'], 'held by the wave', named['blue'])):
+        balance.plot(parts['times'], series, color = color, linewidth = 1.5, label = label)
+    balance.set_title(f'Roof water at L / {plain["cells"]}: the roll\'s work', fontsize = 10)
+    shares = {name: -values / parts['loss'][-1] for name, values in parts['groups'].items()}
+    for (name, values), color in zip(parts['groups'].items(), (named['accentText'], named['orange'], named['blue'], named['purple'])):
+        terms.plot(parts['times'], -values, color = color, linewidth = 1.5, label = f'{name}, {100 * shares[name][-1]:.0f} %')
+    rest = [name for name in parts['groups'] if name not in list(parts['groups'])[:4]]
+    terms.plot(parts['times'], -sum(parts['groups'][name] for name in rest), color = named['textMuted'], linewidth = 1.0,
+               label = f'the rest, {100 * sum(shares[name][-1] for name in rest):.0f} %')
+    terms.set_title('The losses by part of the scheme', fontsize = 10)
+    if others:
+        settings = axes[0, 2]
+        settings.plot(parts['times'], parts['loss'], color = named['text'], linewidth = 1.8, label = 'the scheme')
+        for _, label, color, record in others:
+            other = rollEnergy.split(record)
+            settings.plot(other['times'], other['loss'], color = color, linewidth = 1.3, label = label)
+        settings.set_title('The loss with the dissipation changed', fontsize = 10)
+    for panel in axes[0]:
+        for k, time in enumerate(impactTimes):
+            panel.axvline(time, color = named['textMuted'], linewidth = 0.8, linestyle = ':', label = 'measured impacts' if k == 0 else None)
+        panel.set_xlabel('time [s]')
+        panel.legend(loc = 'upper left', fontsize = 8)
+    balance.set_ylabel('energy per unit width [J/m]')
+    figure.tight_layout()
+    save(figure, options.out, 'pm30d_energy.png')
 
 def impactsFigure(options: argparse.Namespace) -> None:
 
@@ -505,7 +604,7 @@ def framesFigure(options: argparse.Namespace) -> None:
         save(figure, options.out, f'pm30d_frames_{case}.png')
 
 figureMakers = {'setup': setupFigure, 'linearRoll': linearRollFigure, 'plates': platesFigure, 'records': recordsFigure,
-                'peaks': peaksFigure, 'impacts': impactsFigure, 'frames': framesFigure}
+                'peaks': peaksFigure, 'walls': wallsFigure, 'energy': energyFigure, 'impacts': impactsFigure, 'frames': framesFigure}
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description = 'Figures of the wall pressure records')
