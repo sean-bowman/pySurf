@@ -173,6 +173,10 @@ None at the judged spacing. `test10.py compare` reads them from the L / 484, 968
 - `pm30d_impacts`: every impact at 50 microseconds, the particles' impact nearest each measured one in time against the representative run.
 - `pm30d_frames_<case>`: the fluid near the sensor around each impact at L / 968, colored by speed.
 
+`tools/animations/animateTank.py` draws runs of one case side by side from their saved frames:
+
+- [lateralOilWalls.mp4](../../examples/wallPressure/lateralOilWalls.mp4): the lateral oil case at L / 484 and half speed, with friction on the floor, roof and end walls, without and with the drag of the front and back walls. The first four impacts come 0.033 to 0.051 T early without the drag; with it the first three are within 0.01 T and the fourth is 0.025 T late. The low-passed record's error falls from 30.4 to 14.1 percent RMS. Not validated: with the drag the first two peaks, 9.6 and 11.4 mbar, are still above their bands of 6.6 to 7.1 and 6.1 to 6.8 mbar.
+
 ## Running
 
 ```bash
