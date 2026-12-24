@@ -5,7 +5,9 @@
 
 Checks of pysurf.sphBoundaries: the boundary particles sit where they should (behind each face, one
 spacing from the fluid lattice, the stated number of layers deep), and enforcement returns stray
-fluid to the water side and removes only the velocity into the solid.
+fluid to the water side and removes only the velocity into the solid. The container's standoff
+force is zero at the lattice's standoff, beta c0^2 / r0 at each face along its inward normal and
+(1 - d / r0)^2 of that between, off by default, and absent on an open top and on boundary particles.
 
 Sean Bowman [10/11/2026]
 
@@ -68,6 +70,45 @@ def testContainerEnforcementClampsAndStopsOutwardMotion():
     # The open top lets water rise freely
     assert particles.positions[2] == pytest.approx([0.2, 0.5])
     assert particles.velocities[3] == pytest.approx([0.2, 0.2])
+
+def testTheStandoffForceVanishesAtTheLatticeStandoffAndGrowsToTheFace():
+
+    beta, c0 = 0.1, 10.0
+    boundary = ContainerBoundary(np.array([0.0, 0.0]), np.array([0.4, 0.3]), s, openTop = False, standoffStrength = beta)
+    r0 = boundary.standoff
+    peak = beta * c0**2 / r0
+    points = np.array([[0.2, r0], [0.2, 1.5 * r0], [0.0, 0.15], [0.4, 0.15], [0.2, 0.0], [0.2, 0.3],
+                       [0.2, 0.5 * r0], [0.2, -0.3 * r0], [0.2, 0.15], [0.0, 0.15]])
+    fluid = np.array([True] * 9 + [False])
+    accelerations = boundary.standoffAccelerations(points, fluid, c0)
+
+    assert r0 == pytest.approx(0.5 * s)
+    # Zero at the lattice's standoff and beyond it
+    assert np.all(accelerations[:2] == 0.0)
+    assert np.all(accelerations[8] == 0.0)
+    # beta c0^2 / r0 at each face, along its inward normal
+    assert accelerations[2] == pytest.approx([peak, 0.0])
+    assert accelerations[3] == pytest.approx([-peak, 0.0])
+    assert accelerations[4] == pytest.approx([0.0, peak])
+    assert accelerations[5] == pytest.approx([0.0, -peak])
+    # (1 - d / r0)^2 between, and held at the face's value past it
+    assert accelerations[6] == pytest.approx([0.0, 0.25 * peak])
+    assert accelerations[7] == pytest.approx([0.0, peak])
+    # A boundary particle takes none
+    assert np.all(accelerations[9] == 0.0)
+
+def testTheStandoffForceIsOffByDefaultAndSkipsAnOpenTop():
+
+    points = np.array([[0.2, 0.3], [0.2, 0.0]])
+    fluid = np.ones(2, dtype = bool)
+    off = ContainerBoundary(np.array([0.0, 0.0]), np.array([0.4, 0.3]), s)
+    openTop = ContainerBoundary(np.array([0.0, 0.0]), np.array([0.4, 0.3]), s, standoffStrength = 0.1)
+
+    assert off.standoffStrength == 0.0
+    assert np.all(off.standoffAccelerations(points, fluid, 10.0) == 0.0)
+    accelerations = openTop.standoffAccelerations(points, fluid, 10.0)
+    assert np.all(accelerations[0] == 0.0)
+    assert accelerations[1, 1] > 0.0
 
 #----------------------------------------------------------------------#
 # -- Bed -- #

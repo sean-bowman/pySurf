@@ -50,10 +50,18 @@ unit depth [J/m] in 2D:
     shifting           particle shifting, on K, P and E_C
     filter             the Shepard filter, on E_C
     refinement         splitting and merging, on K, P and E_C
+    frameWork          a rolling tank's frame (`rollingTank`), on K: gravity turned into the tank's axes
+                       less gravity at rest, and the Euler and centrifugal terms; the Coriolis term's
+                       work is zero but for the step's rounding of v to its mean over the step
+    standoffWork       a container's standoff force (`ContainerBoundary.standoffAccelerations`), on K
+
+K and P are the tank's own in a rolling tank: velocities relative to it, and heights along its
+vertical axis under gravity at rest. Turning the tank then moves energy through `frameWork`, which
+holds both the work the roll does on the fluid and the head the turned gravity lends and takes back.
 
 `budgetGroups` gathers them by cause: viscous (P_v), diffusive (P_delta), walls (P_s, with the
-enforcement), correction, time stepping (the pressure-continuity and gravity-drift pairs, which
-cancel as dt goes to zero) and other.
+enforcement and the standoff force), correction, time stepping (the pressure-continuity and
+gravity-drift pairs, which cancel as dt goes to zero), frame and other.
 
 Only fluid particles carry energy here; boundary particles have no kinetic, potential or elastic
 energy of their own, as in Antuono et al.'s sums over the fluid.
@@ -75,6 +83,7 @@ An accounting of the scheme's own terms, not a physical model, so it is checked 
 identities rather than a reference. tests/testSphEnergy.py checks the elastic energy against a
 numerical integral of p / rho^2 and its slope against p / rho^2, the budget's terms against the
 change of K + P + E_C over steps of the array solver and of the device-resident steps (closure),
+in a channel and in a rolling tank with the standoff force,
 the device's terms against the array solver's, the viscous term against ever adding energy, the
 correction's term against being zero without the correction, and the device step against
 changing when the budget is on.
@@ -91,19 +100,20 @@ import numpy as np
 
 energyTerms: tuple = ('pressureFluid', 'viscosityFluid', 'pressureWall', 'viscosityWall', 'gravityWork',
                       'continuityFluid', 'continuityWall', 'correction', 'diffusion', 'floor', 'drift', 'clamp',
-                      'shifting', 'filter', 'refinement')
+                      'shifting', 'filter', 'refinement', 'frameWork', 'standoffWork')
 
 # The terms the device steps add, in the order of the device's per-particle columns; refinement
 # happens on the host between device calls
-deviceTerms: tuple = energyTerms[:14]
+deviceTerms: tuple = energyTerms[:14] + energyTerms[15:]
 
 # The groups `budgetGroups` reports, each the sum of its terms
 budgetGroupTerms: dict = {
     'viscous': ('viscosityFluid',),
     'diffusive': ('diffusion',),
-    'walls': ('pressureWall', 'viscosityWall', 'continuityWall', 'clamp'),
+    'walls': ('pressureWall', 'viscosityWall', 'continuityWall', 'clamp', 'standoffWork'),
     'correction': ('correction',),
     'timeStepping': ('pressureFluid', 'continuityFluid', 'gravityWork', 'drift'),
+    'frame': ('frameWork',),
     'other': ('floor', 'shifting', 'filter', 'refinement'),
 }
 
@@ -194,7 +204,7 @@ def budgetGroups(terms: dict) -> dict:
 
     Returns:
     --------
-    dict : viscous, diffusive, walls, correction, timeStepping, other and total [J]
+    dict : viscous, diffusive, walls, correction, timeStepping, frame, other and total [J]
 
     '''
 

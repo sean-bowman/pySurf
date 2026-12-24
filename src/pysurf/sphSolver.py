@@ -68,7 +68,7 @@ is under a millimeter; free-slip walls are the closer approximation, and the one
 references assume. On a solitary wave of H/d = 0.3 crossing a flat channel at 8 particles per
 depth, free-slip walls cut the crest height lost in 3 s from 0.059 d to 0.052 d.
 
-Eight options replace parts of that scheme, and the scheme's kernel is a choice:
+Eleven options replace or add to parts of that scheme, and the scheme's kernel is a choice:
 
     densityDiffusion    the delta-SPH term of Molteni and Colagrossi (2009) in the continuity
                         equation, on the density less its hydrostatic part when 'hydrostatic', so
@@ -151,8 +151,19 @@ Eight options replace parts of that scheme, and the scheme's kernel is a choice:
     kinematicViscosity  a physical viscosity on every fluid pair, in the form of Marrone et al.
                         (2016, eqs. 21 and 22) and of the closure's own molecular term
                         (`closureViscosity` with the eddy coefficients zero), for runs at a set
-                        Reynolds number; the walls stay free-slip. The closure takes its nu from it,
-                        water's by default.
+                        Reynolds number; the walls stay free-slip without `wallFriction`. The closure
+                        takes its nu from it, water's by default.
+    wallFriction        no-slip walls: the physical viscosity on the pairs of fluid and wall
+                        particles too, each wall particle carrying the velocity that puts the wall's
+                        own at the face (Adami et al. 2012, `noSlipWallVelocities`). For a fluid
+                        whose viscous layer the spacing resolves: from rest, a channel's walls take 81
+                        percent of the exact momentum once sqrt(nu t) is h / 2 and 97 percent at h, and
+                        the developed profile holds to 0.9 percent RMS at 20 spacings across
+                        (`validation/wallPressure/channelFlow.py`).
+    plateGap            the front and back walls of a tank run in 2D, that far apart: the laminar drag
+                        of the two on the flow between them, from each particle's velocity and its
+                        lagged copies (`plateDrag.PlateDrag`), at rest in the solver's axes
+                        (`validation/wallPressure/plateFlow.py`).
     kernelType        'cubicSpline' with h = 1.3 spacings, or 'wendlandC2' with h = 2.5 to 3
                         spacings. A fluid particle sliding over a wall of particles one spacing
                         apart feels sum_w grad W ripple along the wall: by 1.3% of its normal force
@@ -250,9 +261,12 @@ from dataclasses import dataclass, field
 
 # Third-party imports
 import numpy as np
+from scipy.spatial import cKDTree
 
 # Local imports
 from pysurf import constants
+from pysurf.plateDrag import PlateDrag
+from pysurf.rollingTank import frameGravity, rotationTerms
 from pysurf.sphEnergy import deviceTerms, elasticEnergy, elasticSlope, zeroBudget
 from pysurf.sphKernels import SphKernel, createKernel
 from pysurf.sphNeighbors import neighborPairs
@@ -478,6 +492,12 @@ class SimulationConfig:
         The fluid's physical viscosity nu [m^2/s], carried on every fluid pair in Marrone et al.'s
         (2016) form (`closureViscosity` with zero eddy coefficients); None for none, except that the
         turbulence closure then takes water's (`constants.freshwaterKinematicViscosity`)
+    wallFriction : bool
+        No-slip walls: the physical viscosity between fluid and wall particles, the wall's velocity
+        from `noSlipWallVelocities`. Needs a `kinematicViscosity` or the closure
+    plateGap : float | None
+        The distance between a tank's front and back walls [m], whose drag a 2D run then carries
+        (`plateDrag.PlateDrag`); None leaves them out. Needs a `kinematicViscosity`
     backend : str
         'numpy', the array formulation of this module; 'compiled', the same equations compiled
         with numba and run across threads (`pysurf.sphCompiled`); or 'gpu', the same sums on Warp's
@@ -524,6 +544,8 @@ class SimulationConfig:
     viscosityLimiter: bool = False
     turbulenceClosure: str = 'none'
     kinematicViscosity: float | None = None
+    wallFriction: bool = False
+    plateGap: float | None = None
     backend: str = 'numpy'
 
     @property
@@ -939,7 +961,8 @@ def hydrostaticDensityDifference(verticalSeparation: np.ndarray, meanDensity: np
 def densityDiffusionRate(masses, densities: np.ndarray, i: np.ndarray, j: np.ndarray, separation: np.ndarray,
                          distance: np.ndarray, kernelGradients: np.ndarray, count: int, smoothingLength: float,
                          soundSpeed: float, delta: float | np.ndarray, referenceDensity: float, gravity: float | None = None,
-                         active: np.ndarray | None = None, gradients: np.ndarray | None = None) -> np.ndarray:
+                         active: np.ndarray | None = None, gradients: np.ndarray | None = None,
+                         upward: np.ndarray | None = None) -> np.ndarray:
 
     '''
 
@@ -994,6 +1017,9 @@ def densityDiffusionRate(masses, densities: np.ndarray, i: np.ndarray, j: np.nda
     gradients : np.ndarray | None
         Each particle's renormalized density gradient (N, dim) [kg/m^4] for Antuono et al.'s
         subtraction; not with `gravity`
+    upward : np.ndarray | None
+        The unit vector against gravity, shape (dim,), that the hydrostatic subtraction measures
+        height along, for a rolling tank (`pysurf.rollingTank`); None for the last axis
 
     '''
 
@@ -1008,7 +1034,8 @@ def densityDiffusionRate(masses, densities: np.ndarray, i: np.ndarray, j: np.nda
             delta = delta[active]
     difference = densities[j] - densities[i]
     if gravity is not None:
-        difference = difference - hydrostaticDensityDifference(separation[:, -1], 0.5 * (densities[i] + densities[j]),
+        height = separation[:, -1] if upward is None else separation @ np.asarray(upward, dtype = float)
+        difference = difference - hydrostaticDensityDifference(height, 0.5 * (densities[i] + densities[j]),
                                                                referenceDensity, soundSpeed, gravity)
     elif gradients is not None:
         # r_j - r_i = -separation
@@ -1281,7 +1308,8 @@ def extrapolatedWallPressure(densities: np.ndarray, pressures: np.ndarray, i: np
     isFluid : np.ndarray
         Fluid mask, shape (N,)
     gravity : np.ndarray
-        Body acceleration less the wall's own acceleration, shape (dim,) [m/s^2]
+        Body acceleration less the wall's own acceleration, shape (dim,), or each particle's, shape
+        (N, dim), as a rolling tank's walls take it (`pysurf.rollingTank`) [m/s^2]
     floor : np.ndarray, optional
         The pressure on the surface above each particle, shape (N,) [Pa], which takes zero's place as
         the least a wall carries (`pysurf.surfacePressure`)
@@ -1301,10 +1329,12 @@ def extrapolatedWallPressure(densities: np.ndarray, pressures: np.ndarray, i: np
     toWall = np.concatenate([separation[wallFirst], -separation[fluidFirst]])
     weights = np.concatenate([kernelValues[wallFirst], kernelValues[fluidFirst]])
 
+    gravity = np.asarray(gravity, dtype = float)
+    along = toWall @ gravity if gravity.ndim == 1 else np.sum(toWall * gravity[wall], axis = 1)
     weight = np.zeros(count)
     total = np.zeros(count)
     scatterAdd(weight, wall, weights)
-    scatterAdd(total, wall, weights * (pressures[water] + densities[water] * (toWall @ np.asarray(gravity))))
+    scatterAdd(total, wall, weights * (pressures[water] + densities[water] * along))
 
     result = pressures.copy()
     boundary = ~isFluid
@@ -1313,6 +1343,107 @@ def extrapolatedWallPressure(densities: np.ndarray, pressures: np.ndarray, i: np
     result[reached] = np.maximum(total[reached] / weight[reached], 0.0 if floor is None else floor[reached])
 
     return result
+
+def noSlipWallVelocities(velocities: np.ndarray, i: np.ndarray, j: np.ndarray, kernelValues: np.ndarray,
+                         isFluid: np.ndarray) -> np.ndarray:
+
+    '''
+
+    Each boundary particle's velocity for the viscous term of a no-slip wall (Adami et al. 2012,
+    eqs. 22 and 23) [m/s]:
+
+        v_w = 2 v_wall - sum_f v_f W_wf / sum_f W_wf
+
+    the reflection of the fluid's kernel average about the wall's own velocity, so that the two meet
+    near it at the face. A boundary particle with no fluid neighbor keeps the wall's velocity. The
+    fluid entries are returned as given; the continuity equation keeps the wall's own velocity.
+
+    Parameters:
+    -----------
+    velocities : np.ndarray
+        Every particle's velocity, the boundary's being the wall's own, shape (N, dim) [m/s]
+    i, j : np.ndarray
+        Pair indices, each pair once
+    kernelValues : np.ndarray
+        W_ij for each pair, shape (P,) [1/m^dim]
+    isFluid : np.ndarray
+        Fluid mask, shape (N,)
+
+    '''
+
+    wallFirst = ~isFluid[i] & isFluid[j]
+    fluidFirst = isFluid[i] & ~isFluid[j]
+    wall = np.concatenate([i[wallFirst], j[fluidFirst]])
+    water = np.concatenate([j[wallFirst], i[fluidFirst]])
+    weights = np.concatenate([kernelValues[wallFirst], kernelValues[fluidFirst]])
+    weight = np.zeros(len(velocities))
+    total = np.zeros_like(velocities, dtype = float)
+    scatterAdd(weight, wall, weights)
+    scatterAdd(total, wall, weights[:, None] * velocities[water])
+
+    result = np.array(velocities, dtype = float)
+    reached = ~isFluid & (weight > 0.0)
+    result[reached] = 2.0 * velocities[reached] - total[reached] / weight[reached, None]
+
+    return result
+
+def probedWallPressure(points: np.ndarray, positions: np.ndarray, densities: np.ndarray, pressures: np.ndarray,
+                       masses: np.ndarray | float, isFluid: np.ndarray, kernel: SphKernel, smoothingLength: float,
+                       body: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+
+    '''
+
+    The pressure at points on a wall's face, read from the fluid as the extrapolated wall pressure
+    is (`extrapolatedWallPressure`), and how much fluid each point's support holds:
+
+        p(x) = sum_f (p_f + rho_f g . (x - r_f)) W(x - r_f) / sum_f W(x - r_f),   V(x) = sum_f (m_f / rho_f) W(x - r_f)
+
+    V is about 1/2 at a point on a flat wall under water and falls to zero as the water leaves, so
+    a reader can tell a wet probe from one that a stray particle reaches. A point no fluid reaches
+    reads zero pressure; negative pressures are kept, as a reading.
+
+    Parameters:
+    -----------
+    points : np.ndarray
+        The probe points, shape (M, dim) [m]
+    positions, densities, pressures : np.ndarray
+        Every particle's position (N, dim) [m], density [kg/m^3] and pressure [Pa]
+    masses : np.ndarray | float
+        Every particle's mass, or one shared mass [kg]
+    isFluid : np.ndarray
+        Fluid mask, shape (N,)
+    kernel : SphKernel
+        The run's kernel
+    smoothingLength : float
+        h [m]
+    body : np.ndarray
+        The body force the walls feel at each point, shape (M, dim), or one for all, shape (dim,)
+        [m/s^2]
+
+    Returns:
+    --------
+    tuple : pressures (M,) [Pa], fluid volume sums V (M,) [-]
+
+    '''
+
+    points = np.atleast_2d(np.asarray(points, dtype = float))
+    fluid = np.flatnonzero(isFluid)
+    tree = cKDTree(positions[fluid])
+    body = np.broadcast_to(np.asarray(body, dtype = float), points.shape)
+    masses = np.broadcast_to(np.asarray(masses, dtype = float), (len(positions),))
+    result, volumes = np.zeros(len(points)), np.zeros(len(points))
+    for index, (point, force) in enumerate(zip(points, body)):
+        found = fluid[tree.query_ball_point(point, 2.0 * smoothingLength)]
+        if found.size == 0:
+            continue
+        toPoint = point - positions[found]
+        weights = kernel.evaluateBatch(np.linalg.norm(toPoint, axis = 1), smoothingLength)
+        weight = float(np.sum(weights))
+        volumes[index] = float(np.sum(weights * masses[found] / densities[found]))
+        if weight > 0.0:
+            result[index] = float(np.sum(weights * (pressures[found] + densities[found] * (toPoint @ force)))) / weight
+
+    return result, volumes
 
 def hydrostaticDensity(depthBelowSurface: np.ndarray, referenceDensity: float, soundSpeed: float,
                        gravity: float = constants.gravity) -> np.ndarray:
@@ -1703,6 +1834,11 @@ class WcsphSolver:
         self._surfaceNodes: np.ndarray | None = None                   # [m], where each step reads it
         self._surfaceValues: np.ndarray | None = None                  # [Pa], this step's
         self._stretches = np.zeros((0, 3))                             # [m], (start, end, step width) it wants weighed
+        self._roll = None                                              # a `rollingTank.RollMotion` turning the tank
+        self._rollPivot: np.ndarray | None = None                      # [m], the roll axis's point
+        self._rollState = (0.0, 0.0, 0.0)                              # this step's theta [rad], theta' [rad/s], theta''
+        self._probePoints: np.ndarray | None = None                    # [m], points on the walls read every step
+        self._probeRows: list = []                                     # (time [s], pressures [Pa], volume sums) per step
 
         self._particles: ParticleSystem | None = None
         self._time: float = 0.0
@@ -1765,6 +1901,19 @@ class WcsphSolver:
         else:
             self._kinematicViscosity = constants.freshwaterKinematicViscosity if self._closure else 0.0
         self._pairViscosity = self._closure or self._kinematicViscosity > 0.0
+        if config.wallFriction:
+            if self._kinematicViscosity <= 0.0:
+                raise ValueError('Wall friction is the physical viscosity at the walls; set a kinematicViscosity.')
+            if self._semiAnalytical or config.momentumCorrection != 'none':
+                raise ValueError('Wall friction is built for particle walls without a momentum correction.')
+        self._plates = None                                            # a `plateDrag.PlateDrag`
+        self._lagged: np.ndarray | None = None                         # [m/s], the velocities' lagged copies it needs
+        if config.plateGap is not None:
+            if config.dimensions != 2:
+                raise ValueError('A plate gap gives a 2D run its front and back walls; in 3D the walls are particles.')
+            if config.kinematicViscosity is None or config.kinematicViscosity <= 0.0:
+                raise ValueError('The plates drag by the physical viscosity; set a kinematicViscosity.')
+            self._plates = PlateDrag(config.plateGap, config.kinematicViscosity)
         if (config.densityDiffusion != 'none' or config.particleShifting or config.wallPressure != 'continuity'
                 or config.negativePressure or config.continuityCorrection or config.momentumCorrection != 'none'
                 or config.viscosityLimiter or self._pairViscosity) and config.backend == 'compiled':
@@ -1798,6 +1947,8 @@ class WcsphSolver:
             self._gpu.setMomentumCorrection(config.momentumCorrection, config.momentumCorrectionAtWalls)
             self._gpu.setViscosityLimiter(config.viscosityLimiter)
             self._gpu.setClosure(self._closure, self._speedOfSound, config.referenceDensity, self._kinematicViscosity)
+            self._gpu.setWallFriction(self._kinematicViscosity if config.wallFriction else 0.0, config.referenceDensity)
+            self._gpu.setPlates(self._plates)
 
     # -- Private Helper Methods -- #
     def _updatePairs(self) -> None:
@@ -1884,6 +2035,33 @@ class WcsphSolver:
         if self._gpu is not None:
             self._gpu.setSurfacePressure(self._surfaceValues, self._surfaceNodes[0], self._config.particleSpacing)
 
+    def _frameGravity(self) -> np.ndarray:
+
+        '''Gravity as the water feels it: the configured vector, or gravity in a rolling tank's axes [m/s^2].'''
+
+        if self._roll is None:
+            return np.asarray(self._config.gravity, dtype = float)
+
+        return frameGravity(self._rollState[0], self._config.dimensions, self._gravity)
+
+    def _upward(self) -> np.ndarray | None:
+
+        '''In a rolling tank, the unit vector against gravity in its axes; None for the last axis.'''
+
+        if self._roll is None or self._gravity == 0.0:
+            return None
+
+        return -self._frameGravity() / self._gravity
+
+    def _setRoll(self, time: float) -> None:
+
+        '''A rolling tank's angle, rate and acceleration at `time` [s], given to the device too.'''
+
+        self._rollState = self._roll.state(time)
+        if self._gpu is not None:
+            _, rate, acceleration = self._rollState
+            self._gpu.setFrame(self._frameGravity(), self._rollPivot, rate, acceleration)
+
     def _computeRates(self) -> None:
 
         '''Pressure from the current density, then the acceleration of the fluid; zero on the boundary.'''
@@ -1891,27 +2069,42 @@ class WcsphSolver:
         p, config = self._particles, self._config
 
         p.pressures = self._pressure(p.densities, p.isFluid)
+        gravity = self._frameGravity()
         if config.wallPressure == 'extrapolated':
             boundary = ~p.isFluid
             if self._gpu is not None:
-                p.pressures = self._gpu.wallPressure(p.densities, p.pressures, np.asarray(config.gravity, dtype = float),
-                                                     config.referenceDensity, self._speedOfSound)
+                p.pressures = self._gpu.wallPressure(p.densities, p.pressures, gravity, config.referenceDensity,
+                                                     self._speedOfSound)
             else:
+                # A rolling tank's wall feels the frame's Euler and centrifugal terms where it stands
+                wallBody = gravity
+                if self._roll is not None:
+                    _, rate, acceleration = self._rollState
+                    wallBody = gravity + rotationTerms(p.positions, self._rollPivot, rate, acceleration)
                 p.pressures = extrapolatedWallPressure(p.densities, p.pressures, *self._pairs, self._separation,
-                                                       self._kernelValues, p.isFluid, np.asarray(config.gravity),
-                                                       self._pressureAbove())
+                                                       self._kernelValues, p.isFluid, wallBody, self._pressureAbove())
             # The boundary carries the density of its pressure, which the pressure term divides by
             p.densities[boundary] = taitDensity(p.pressures[boundary], config.referenceDensity, self._speedOfSound)
         if self._gpu is not None:
             p.accelerations = self._gpu.pairAccelerations(p.velocities, p.densities, p.pressures, self._speedOfSound,
-                                                          config.alphaViscosity, config.boundaryViscosityFactor,
-                                                          np.asarray(config.gravity, dtype = float))
+                                                          config.alphaViscosity, config.boundaryViscosityFactor, gravity)
+            if self._roll is not None:
+                fluid = p.isFluid
+                _, rate, acceleration = self._rollState
+                p.accelerations[fluid] += rotationTerms(p.positions[fluid], self._rollPivot, rate, acceleration,
+                                                        p.velocities[fluid])
+            if self._plates is not None:
+                p.accelerations[p.isFluid] += self._plates.acceleration(p.velocities[p.isFluid], self._lagged[p.isFluid])
+            if self._standsOff():
+                p.accelerations += self._boundary.standoffAccelerations(p.positions, p.isFluid, self._speedOfSound)
             return
         if self._compiled:
             p.accelerations = self._sph.pairAccelerations(
                 p.positions, p.velocities, p.densities, p.pressures, p.masses, p.isFluid, self._offsets,
                 self._neighbors, config.smoothingLength, self._sigma, self._speedOfSound, config.alphaViscosity,
                 config.boundaryViscosityFactor, np.asarray(config.gravity, dtype = float), self._period)
+            if self._standsOff():
+                p.accelerations += self._boundary.standoffAccelerations(p.positions, p.isFluid, self._speedOfSound)
             return
         i, j = self._pairs
 
@@ -1947,6 +2140,17 @@ class WcsphSolver:
                                                       self._distance[fluidPairs], p.densities[fi], p.densities[fj],
                                                       pairLength, self._speedOfSound, config.referenceDensity,
                                                       alphas[fi], alphas[fj], self._kinematicViscosity)
+        if config.wallFriction:
+            # The fluid's own viscosity alone: no eddy coefficient reaches the wall pairs
+            wallPairs = self._boundaryPairs
+            pairLength = self._pairLength[wallPairs] if np.ndim(self._pairLength) else self._pairLength
+            wi, wj = i[wallPairs], j[wallPairs]
+            slipFree = noSlipWallVelocities(p.velocities, i, j, self._kernelValues, p.isFluid)
+            none = np.zeros(len(wi))
+            viscosity[wallPairs] += closureViscosity(slipFree[wi] - slipFree[wj], self._separation[wallPairs],
+                                                     self._distance[wallPairs], p.densities[wi], p.densities[wj],
+                                                     pairLength, self._speedOfSound, config.referenceDensity,
+                                                     none, none, self._kinematicViscosity)
 
         momentum = None
         if config.momentumCorrection != 'none':
@@ -1961,12 +2165,27 @@ class WcsphSolver:
                                           viscosity, p.nParticles, momentum, self._pressureAbove())
         if self._semiAnalytical:
             accelerations = self._semiAnalyticalAccelerations(accelerations, gradients, viscosity)
-        accelerations[p.isFluid] += np.asarray(config.gravity)
+        accelerations[p.isFluid] += gravity
+        if self._roll is not None:
+            _, rate, acceleration = self._rollState
+            accelerations[p.isFluid] += rotationTerms(p.positions[p.isFluid], self._rollPivot, rate, acceleration,
+                                                      p.velocities[p.isFluid])
+        if self._plates is not None:
+            accelerations[p.isFluid] += self._plates.acceleration(p.velocities[p.isFluid], self._lagged[p.isFluid])
+        if self._standsOff():
+            accelerations += self._boundary.standoffAccelerations(p.positions, p.isFluid, self._speedOfSound)
         accelerations[~p.isFluid] = 0.0
         p.accelerations = accelerations
         self._kernelGradients = gradients
         if self._energy is not None:
             self._accelerationParts = self._splitAccelerations(gradients, viscosity)
+            if self._roll is not None:
+                _, rate, acceleration = self._rollState
+                self._accelerationParts['frameWork'] = (gravity - np.asarray(config.gravity, dtype = float) + rotationTerms(
+                    p.positions, self._rollPivot, rate, acceleration, p.velocities))
+            if self._standsOff():
+                self._accelerationParts['standoffWork'] = self._boundary.standoffAccelerations(
+                    p.positions, p.isFluid, self._speedOfSound)
 
     def _semiAnalyticalAccelerations(self, accelerations: np.ndarray, gradients: np.ndarray,
                                      viscosity: np.ndarray) -> np.ndarray:
@@ -2122,6 +2341,8 @@ class WcsphSolver:
         if energy is not None:
             startVelocities = p.velocities[fluid].copy()
         p.velocities[fluid] += p.accelerations[fluid] * timeStep
+        if self._plates is not None:
+            self._plates.follow(self._lagged, p.velocities, timeStep)
         if energy is not None:
             self._addKineticParts(startVelocities, timeStep)
         if self._compiled or self._gpu is not None:
@@ -2172,7 +2393,7 @@ class WcsphSolver:
                                              self._kernelGradients, p.nParticles, self._pairLength,
                                              self._speedOfSound, delta, config.referenceDensity,
                                              self._gravity if config.densityDiffusion == 'hydrostatic' else None,
-                                             ~self._boundaryPairs, gradients)
+                                             ~self._boundaryPairs, gradients, self._upward())
             if self._semiAnalytical:
                 # Over the fluid alone, renormalized as the rest of the sum is (Mayrhofer et al. 2013, eq. 54)
                 diffusion = diffusion / self._wallGamma
@@ -2330,6 +2551,9 @@ class WcsphSolver:
                                                      self._config.referenceDensity, self._speedOfSound, self._gravity)
 
         particles.pressures = self._pressure(particles.densities, particles.isFluid)
+        if self._plates is not None:
+            # Rest before the first step: a fluid seeded with a velocity starts as if struck into motion
+            self._lagged = np.zeros((particles.nParticles, self._plates.terms, self._config.dimensions))
         self._updatePairs()
 
     def step(self) -> SimulationState:
@@ -2356,6 +2580,8 @@ class WcsphSolver:
                 body.place(p, self._time)
         if self._surface is not None:
             self._readSurfacePressure()
+        if self._roll is not None:
+            self._setRoll(self._time)
         self._updatePairs()
         if config.densityFilterInterval and self._step > 0 and self._step % config.densityFilterInterval == 0:
             startEnergy = self.elasticEnergy if energy is not None else 0.0
@@ -2363,6 +2589,8 @@ class WcsphSolver:
             if energy is not None:
                 energy['filter'] += self.elasticEnergy - startEnergy
         self._computeRates()
+        if self._probePoints is not None:
+            self._readProbes()
 
         fluidAccelerations = p.accelerations[p.isFluid]
         maxAcceleration = float(np.max(np.linalg.norm(fluidAccelerations, axis = 1))) if len(fluidAccelerations) else 0.0
@@ -2438,6 +2666,8 @@ class WcsphSolver:
             if body.time != self._time:
                 body.place(p, self._time)
         gpu.push(p)
+        if self._plates is not None:
+            gpu.pushLagged(self._lagged)
         gpu.setBoundary(self._boundary, p)
         gpu.setDamping(self._damping)
         if paddle is not None:
@@ -2449,7 +2679,11 @@ class WcsphSolver:
         while self._time < untilTime and (lastStep is None or self._step < lastStep):
             if self._surface is not None:
                 self._readSurfacePressure()
+            if self._roll is not None:
+                self._setRoll(self._time)
             maxSpeed, maxAcceleration = gpu.residentRates(bool(interval) and self._step > 0 and self._step % interval == 0)
+            if self._probePoints is not None:
+                self._readProbes()
             self._dt = cflTimeStep(self.shortestLength, self._speedOfSound, maxSpeed, maxAcceleration,
                                    config.cflNumber, config.maxTimeStep)
             if paddle is not None and paddle.absorbing:
@@ -2465,6 +2699,8 @@ class WcsphSolver:
             for name, value in zip(deviceTerms, gpu.energySums()):
                 self._energy[name] += value
         gpu.pull(p)
+        if self._plates is not None:
+            self._lagged = gpu.pullLagged()
         if paddle is not None:
             paddle.markPlaced(self._time)
         for body in bodies:
@@ -2555,6 +2791,111 @@ class WcsphSolver:
         self._stretches = np.array([(start, end, endWidth * config.particleSpacing) for start, end in source.stretches],
                                    dtype = float).reshape(-1, 3)
 
+    def attachRoll(self, motion, pivot: np.ndarray) -> None:
+
+        '''
+
+        Roll the tank about a horizontal axis through `pivot`, in the tank's own axes
+        (`pysurf.rollingTank`): the walls stay put, and each step the water feels gravity turned
+        through the step's angle and the rotating frame's Euler, centrifugal and Coriolis terms,
+        the walls' extrapolated pressure the same body force without the Coriolis term, and the
+        hydrostatic density diffusion its height along the turned gravity. The angle, rate and
+        acceleration are read at each step's start and held through it. The configured gravity
+        sets the magnitude, which must lie along the last axis. It replaces any roll attached
+        before; None takes it off.
+
+        Parameters:
+        -----------
+        motion : rollingTank.RollMotion | None
+            The roll in time
+        pivot : np.ndarray
+            A point on the roll axis, shape (dim,) [m]; in 3D the axis runs along y
+
+        Raises:
+        -------
+        ValueError : On the compiled backend, with the semi-analytical walls or a periodic axis, or
+            with gravity off the last axis.
+
+        '''
+
+        config = self._config
+        if motion is None:
+            self._roll, self._rollPivot, self._rollState = None, None, (0.0, 0.0, 0.0)
+            if self._gpu is not None:
+                self._gpu.setFrame(np.asarray(config.gravity, dtype = float), np.zeros(config.dimensions), 0.0, 0.0)
+            return
+        if self._compiled or self._semiAnalytical or config.periodicWidth is not None:
+            raise ValueError('A rolling tank runs on the numpy or gpu backend, with particle walls and no periodic axis.')
+        gravity = np.asarray(config.gravity, dtype = float)
+        if np.any(gravity[:-1] != 0.0):
+            raise ValueError('A rolling tank takes gravity along the last axis.')
+        pivot = np.asarray(pivot, dtype = float)
+        if pivot.shape != (config.dimensions,):
+            raise ValueError(f'The roll pivot must have {config.dimensions} coordinates.')
+        self._roll, self._rollPivot = motion, pivot.copy()
+        self._setRoll(self._time)
+
+    def attachProbes(self, points: np.ndarray | None) -> None:
+
+        '''
+
+        Read the pressure at points on the walls' faces at every step's start, after the step's
+        pressures (`probedWallPressure`; on the device, `sphGpu.probeKernel`), with the body force
+        the walls feel there, a rolling tank's frame included. Each step adds a row to
+        `probeRecord`. It replaces any probes attached before and clears the record; None takes
+        them off. The host reads with the run's smoothing length throughout.
+
+        Parameters:
+        -----------
+        points : np.ndarray | None
+            The probe points, shape (M, dim) [m]
+
+        '''
+
+        self._probeRows = []
+        if points is None or len(points) == 0:
+            self._probePoints = None
+        else:
+            self._probePoints = np.atleast_2d(np.asarray(points, dtype = float)).copy()
+            if self._probePoints.shape[1] != self._config.dimensions:
+                raise ValueError(f'Probe points need {self._config.dimensions} coordinates.')
+        if self._gpu is not None:
+            self._gpu.setProbes(self._probePoints)
+
+    def _readProbes(self) -> None:
+
+        '''Add this step's probe row, from the pressures just computed.'''
+
+        gravity = self._frameGravity()
+        if self._gpu is not None:
+            pressures, volumes = self._gpu.probe(gravity)
+        else:
+            p, body = self._particles, gravity
+            if self._roll is not None:
+                _, rate, acceleration = self._rollState
+                body = gravity + rotationTerms(self._probePoints, self._rollPivot, rate, acceleration)
+            pressures, volumes = probedWallPressure(self._probePoints, p.positions, p.densities, p.pressures, p.masses,
+                                                    p.isFluid, self._kernel, self._config.smoothingLength, body)
+        self._probeRows.append((self._time, pressures, volumes))
+
+    @property
+    def probeRecord(self) -> dict:
+
+        '''
+
+        The probes' record: 'points' (M, dim) [m], and for each step since `attachProbes` its start
+        'times' (K,) [s], 'pressures' (K, M) [Pa] and fluid 'volumes' (K, M) [-]
+        (`probedWallPressure`).
+
+        '''
+
+        count = 0 if self._probePoints is None else len(self._probePoints)
+        rows = self._probeRows
+
+        return {'points': self._probePoints, 'times': np.array([row[0] for row in rows]),
+                'pressures': np.array([row[1] for row in rows]).reshape(-1, count),
+                'volumes': np.array([row[2] for row in rows]).reshape(-1, count)}
+
     def weighStretches(self) -> np.ndarray:
         '''The water's mass in each stretch the attached pressure asks for, as its steps read it [kg], or [kg/m] in 2D.'''
         p = self._particles
@@ -2613,13 +2954,15 @@ class WcsphSolver:
         Raises:
         -------
         ValueError : On the compiled backend, or with particle shifting, which take one smoothing
-            length throughout.
+            length throughout, or with a plate gap, whose lagged velocities do not split or merge.
 
         '''
 
         config, p = self._config, self._particles
         if self._compiled:
             raise ValueError('The compiled backend takes one smoothing length throughout; refine on numpy or gpu.')
+        if self._plates is not None:
+            raise ValueError("The plates' lagged velocities follow a fixed set of particles; set plateGap to None.")
         if config.particleShifting:
             raise ValueError('Particle shifting takes one smoothing length throughout.')
         before = p.nParticles
@@ -2664,13 +3007,15 @@ class WcsphSolver:
         Raises:
         -------
         ValueError : On the compiled backend, or with particle shifting, which take one smoothing
-            length throughout.
+            length throughout, or with a plate gap, whose lagged velocities do not split or merge.
 
         '''
 
         config, p = self._config, self._particles
         if self._compiled:
             raise ValueError('The compiled backend takes one smoothing length throughout; merge on numpy or gpu.')
+        if self._plates is not None:
+            raise ValueError("The plates' lagged velocities follow a fixed set of particles; set plateGap to None.")
         if config.particleShifting:
             raise ValueError('Particle shifting takes one smoothing length throughout.')
         startEnergy = self._fluidEnergy() if self._energy is not None else 0.0
@@ -2719,10 +3064,16 @@ class WcsphSolver:
         order = np.arange(p.nParticles)
         order[fluid] = fluid[np.argsort(key, kind = 'stable')]
         p.permute(order)
+        if self._plates is not None:
+            self._lagged = self._lagged[order]
         if np.ndim(self._masses):
             self._masses = p.masses
 
         return order
+
+    def _standsOff(self) -> bool:
+        '''Whether the boundary is a container with a standoff force (`ContainerBoundary.standoffAccelerations`).'''
+        return getattr(self._boundary, 'standoffStrength', 0.0) != 0.0
 
     def trackEnergy(self, enabled: bool = True) -> None:
 
@@ -2732,7 +3083,8 @@ class WcsphSolver:
         each term the energy it moves into the fluid's kinetic, potential and elastic energy, read
         through `energyBudget`. Starting resets every term to zero. The budget runs on the numpy
         backend, and on the gpu backend through `advance` with a boundary the device can enforce;
-        there it takes 176 bytes of device memory a particle more.
+        there it takes 216 bytes of device memory a particle more. In a rolling tank K and P are taken
+        in the tank's axes, and the frame's work is a term of its own.
 
         Raises:
         -------
@@ -2752,6 +3104,10 @@ class WcsphSolver:
             raise ValueError("The energy budget does not hold a damping zone's loss; detach the zones first.")
         if enabled and self._surface is not None:
             raise ValueError("The energy budget does not hold the surface pressure's work; detach it first.")
+        if enabled and self._config.wallFriction:
+            raise ValueError("The energy budget does not hold the walls' friction; turn wallFriction off.")
+        if enabled and self._plates is not None:
+            raise ValueError("The energy budget does not hold the plates' drag; set plateGap to None.")
         self._energy = zeroBudget() if enabled else None
         if self._gpu is not None:
             self._gpu.setEnergyBudget(enabled)
@@ -2792,12 +3148,14 @@ class WcsphSolver:
         Raises:
         -------
         ValueError : If the boundary has a piston, whose mask follows the particle arrays and is
-            not part of the saved state.
+            not part of the saved state, or with a plate gap, whose lagged velocities are not.
 
         '''
 
         if getattr(self._boundary, '_pistonMask', None) is not None:
             raise ValueError('A boundary with a piston cannot take up a saved state; its mask is not saved.')
+        if self._plates is not None:
+            raise ValueError("A run with a plate gap cannot take up a saved state; its lagged velocities are not saved.")
         self._particles = particles
         self._time, self._step, self._dt = float(time), int(step), float(timeStep)
         uniform = particles.masses.size > 0 and bool(np.all(particles.masses == particles.masses[0]))

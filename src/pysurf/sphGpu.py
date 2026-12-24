@@ -133,13 +133,13 @@ def budgetLayout(capacity: int) -> dict:
 
     '''
 
-    The energy budget's device arrays for `capacity` particles, 176 bytes a particle, made only for
+    The energy budget's device arrays for `capacity` particles, 216 bytes a particle, made only for
     a run that tracks it: each fluid particle's acceleration parts and density-rate parts of the
     step, and its running total of each term in `sphEnergy.deviceTerms`.
 
     '''
 
-    return {'accelerationParts': ((capacity, 4), wp.vec3), 'rateParts': ((capacity, 4), float),
+    return {'accelerationParts': ((capacity, 6), wp.vec3), 'rateParts': ((capacity, 4), float),
             'energies': ((capacity, len(deviceTerms)), wp.float64)}
 
 #----------------------------------------------------------------------#
@@ -470,6 +470,9 @@ def accelerationKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows:
         parts[i, 1] = viscosityFluid
         parts[i, 2] = pressureWall
         parts[i, 3] = viscosityWall
+        # The rolling frame's and the standoff force's, which their kernels fill when they run
+        parts[i, 4] = wp.vec3(0.0, 0.0, 0.0)
+        parts[i, 5] = wp.vec3(0.0, 0.0, 0.0)
 
 @wp.func
 def hydrostaticDifference(vertical: float, meanDeviation: float, referenceDensity: float, gravityOverSound: float) -> float:
@@ -492,7 +495,7 @@ def continuityKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows: w
                      lengths: wp.array(dtype = float), maxLength: float, sigmaUnit: float, dims: int,
                      diffusion: int, diffusionFactor: float, densities: wp.array(dtype = float),
                      deviations: wp.array(dtype = float), referenceDensity: float, gravityOverSound: float,
-                     vertical: int, corrections: wp.array(dtype = wp.mat33), corrected: int,
+                     upward: wp.vec3, corrections: wp.array(dtype = wp.mat33), corrected: int,
                      densityGradients: wp.array(dtype = wp.vec3), closure: int, eddyDeltas: wp.array(dtype = float),
                      twiceSound: float, result: wp.array(dtype = float), budget: int,
                      rateParts: wp.array2d(dtype = float)):
@@ -575,7 +578,7 @@ def continuityKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows: w
                 deviationJ = deviations[j]
                 difference = deviationJ - deviationI
                 if diffusion == 2:
-                    difference -= hydrostaticDifference(d[vertical], 0.5 * (deviationI + deviationJ), referenceDensity,
+                    difference -= hydrostaticDifference(wp.dot(d, upward), 0.5 * (deviationI + deviationJ), referenceDensity,
                                                         gravityOverSound)
                 elif diffusion == 3:
                     # less 1/2 (grad rho_i + grad rho_j) . (r_j - r_i), with d = r_i - r_j
@@ -929,19 +932,60 @@ def shepardKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows: wp.a
             denominator += masses[j] / densities[j] * value
     result[i] = numerator / denominator
 
+@wp.func
+def frameBody(gravity: wp.vec3, offset: wp.vec3, rateSquared: float, angular: float, dims: int) -> wp.vec3:
+
+    '''
+
+    `gravity` plus a rolling tank's Euler and centrifugal terms at `offset` from its pivot,
+    -theta'' J(r) + theta'^2 r in the roll plane of x and the last axis (`rollingTank.rotationTerms`).
+
+    '''
+
+    if dims == 2:
+        return gravity + wp.vec3(angular * offset[1] + rateSquared * offset[0],
+                                 -angular * offset[0] + rateSquared * offset[1], 0.0)
+    return gravity + wp.vec3(angular * offset[2] + rateSquared * offset[0], 0.0,
+                             -angular * offset[0] + rateSquared * offset[2])
+
+@wp.kernel
+def rotationKernel(points: wp.array(dtype = wp.vec3), velocities: wp.array(dtype = wp.vec3),
+                   fluid: wp.array(dtype = wp.uint8), pivot: wp.vec3, rate: float, angular: float, dims: int,
+                   accelerations: wp.array(dtype = wp.vec3), budget: int, turn: wp.vec3,
+                   parts: wp.array2d(dtype = wp.vec3)):
+
+    '''A rolling tank's Euler, centrifugal and Coriolis terms added to each fluid particle's acceleration.
+    With `budget` they go to `parts` column 4 with `turn`, the turned gravity less gravity at rest.'''
+
+    i = wp.tid()
+    if fluid[i] == wp.uint8(0):
+        return
+    v = velocities[i]
+    # -2 theta' J(v), J(v) = (-v_vertical, v_x), the vertical z in 3D and y in 2D
+    coriolis = wp.vec3(2.0 * rate * v[2], 0.0, -2.0 * rate * v[0])
+    if dims == 2:
+        coriolis = wp.vec3(2.0 * rate * v[1], -2.0 * rate * v[0], 0.0)
+    frame = frameBody(coriolis, points[i] - pivot, rate * rate, angular, dims)
+    accelerations[i] = accelerations[i] + frame
+    if budget != 0:
+        parts[i, 4] = turn + frame
+
 @wp.kernel
 def wallPressureKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows: wp.array(dtype = wp.vec3),
                        precise: int, period: float, kind: int, fluid: wp.array(dtype = wp.uint8),
                        densities: wp.array(dtype = float), pressures: wp.array(dtype = float),
                        lengths: wp.array(dtype = float), maxLength: float, sigmaUnit: float, dims: int, gravity: wp.vec3, referenceDensity: wp.float64, stiffness: wp.float64,
                        densities64: wp.array(dtype = wp.float64), surfaceTable: wp.array(dtype = float),
-                       tableStart: float, tableSpacing: float, pressed: int):
+                       tableStart: float, tableSpacing: float, pressed: int, pivot: wp.vec3, rateSquared: float,
+                       angular: float):
 
     '''
 
     `sphSolver.extrapolatedWallPressure` on each boundary particle, with the density that carries
     the pressure, held at the pressure on the surface above it (`pressureAbove`) or over. Only
-    boundary entries are written and only fluid entries read.
+    boundary entries are written and only fluid entries read. In a rolling tank `gravity` is the
+    turned gravity, and each wall particle adds the frame's Euler and centrifugal terms where it
+    stands (`frameBody`; zero rates leave gravity as it is).
 
     '''
 
@@ -953,6 +997,7 @@ def wallPressureKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows:
     limit = candidateMargin * reach * reach
     pointI = points[i]
     lowI = lows[i]
+    body = frameBody(gravity, pointI - pivot, rateSquared, angular, dims)
     weight = float(0.0)
     total = float(0.0)
     for image in range(imageCount(pointI, period, reach)):
@@ -974,7 +1019,7 @@ def wallPressureKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows:
                 continue
             value = kernelValue(r, h, normalization(sigmaUnit, h, dims), kind)
             weight += value
-            total += value * (pressures[j] + densities[j] * wp.dot(gravity, d))
+            total += value * (pressures[j] + densities[j] * wp.dot(body, d))
     pressure = float(0.0)
     if weight > 0.0:
         pressure = wp.max(total / weight, pressureAbove(pointI[0], surfaceTable, tableStart, tableSpacing, pressed))
@@ -982,6 +1027,163 @@ def wallPressureKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows:
     density = referenceDensity * wp.pow(wp.float64(1.0) + wp.float64(pressure) / stiffness, wp.float64(1.0 / 7.0))
     densities64[i] = density
     densities[i] = wp.float32(density)
+
+@wp.kernel
+def wallVelocityKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows: wp.array(dtype = wp.vec3),
+                       precise: int, period: float, kind: int, fluid: wp.array(dtype = wp.uint8),
+                       velocities: wp.array(dtype = wp.vec3), lengths: wp.array(dtype = float), maxLength: float,
+                       sigmaUnit: float, dims: int, result: wp.array(dtype = wp.vec3)):
+
+    '''`sphSolver.noSlipWallVelocities` on each boundary particle; the fluid's entries are not written.'''
+
+    i = wp.hash_grid_point_id(grid, wp.tid())
+    if fluid[i] != wp.uint8(0):
+        return
+    lengthI = lengths[i]
+    reach = lengthI + maxLength
+    limit = candidateMargin * reach * reach
+    pointI = points[i]
+    lowI = lows[i]
+    weight = float(0.0)
+    total = wp.vec3(0.0, 0.0, 0.0)
+    for image in range(imageCount(pointI, period, reach)):
+        offset = wp.vec3(0.0, imageShift(pointI, period, image), 0.0)
+        origin = pointI + offset
+        query = wp.hash_grid_query(grid, origin, reach)
+        j = int(0)
+        while wp.hash_grid_query_next(query, j):
+            if fluid[j] == wp.uint8(0):
+                continue
+            pointJ = points[j]
+            coarse = origin - pointJ
+            if wp.dot(coarse, coarse) >= limit:
+                continue
+            r = wp.length(separation(coarse, pointI, pointJ, lowI, lows[j], offset, precise))
+            h = 0.5 * (lengthI + lengths[j])
+            if r >= 2.0 * h:
+                continue
+            value = kernelValue(r, h, normalization(sigmaUnit, h, dims), kind)
+            weight += value
+            total += value * velocities[j]
+    result[i] = velocities[i]
+    if weight > 0.0:
+        result[i] = 2.0 * velocities[i] - total / weight
+
+@wp.kernel
+def wallFrictionKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows: wp.array(dtype = wp.vec3),
+                       precise: int, period: float, kind: int, fluid: wp.array(dtype = wp.uint8),
+                       velocities: wp.array(dtype = wp.vec3), wallVelocities: wp.array(dtype = wp.vec3),
+                       densities: wp.array(dtype = float), masses: wp.array(dtype = float),
+                       lengths: wp.array(dtype = float), maxLength: float, sigmaUnit: float, dims: int,
+                       strength: float, accelerations: wp.array(dtype = wp.vec3)):
+
+    '''
+
+    The physical viscosity between each fluid particle and the wall particles around it, added to
+    its acceleration: `sphSolver.closureViscosity` with zero eddy coefficients, against the walls'
+    `wallVelocities` (`wallVelocityKernel`). `strength` is K nu rho0, K = 2 (dims + 2).
+
+    '''
+
+    i = wp.hash_grid_point_id(grid, wp.tid())
+    if fluid[i] == wp.uint8(0):
+        return
+    lengthI = lengths[i]
+    reach = lengthI + maxLength
+    limit = candidateMargin * reach * reach
+    pointI = points[i]
+    lowI = lows[i]
+    velocityI = velocities[i]
+    total = wp.vec3(0.0, 0.0, 0.0)
+    for image in range(imageCount(pointI, period, reach)):
+        offset = wp.vec3(0.0, imageShift(pointI, period, image), 0.0)
+        origin = pointI + offset
+        query = wp.hash_grid_query(grid, origin, reach)
+        j = int(0)
+        while wp.hash_grid_query_next(query, j):
+            if fluid[j] != wp.uint8(0):
+                continue
+            pointJ = points[j]
+            coarse = origin - pointJ
+            if wp.dot(coarse, coarse) >= limit:
+                continue
+            d = separation(coarse, pointI, pointJ, lowI, lows[j], offset, precise)
+            r = wp.length(d)
+            h = 0.5 * (lengthI + lengths[j])
+            if r >= 2.0 * h or r < 1.0e-12:
+                continue
+            approach = wp.dot(velocityI - wallVelocities[j], d)
+            slope = kernelSlope(r, h, normalization(sigmaUnit, h, dims), kind)
+            total += (strength * approach / (r * r * densities[i] * densities[j]) * masses[j] * slope / r) * d
+    accelerations[i] = accelerations[i] + total
+
+@wp.kernel
+def plateDragKernel(velocities: wp.array(dtype = wp.vec3d), fluid: wp.array(dtype = wp.uint8),
+                    lagged: wp.array2d(dtype = wp.vec2d), weights: wp.array(dtype = wp.float64), total: wp.float64,
+                    accelerations: wp.array(dtype = wp.vec3)):
+
+    '''`plateDrag.PlateDrag.acceleration` added to each fluid particle's: sum_n w_n y_n less `total` v.'''
+
+    i = wp.tid()
+    if fluid[i] == wp.uint8(0):
+        return
+    v = velocities[i]
+    drag = wp.vec2d(-total * v[0], -total * v[1])
+    for n in range(weights.shape[0]):
+        drag = drag + weights[n] * lagged[i, n]
+    accelerations[i] = accelerations[i] + wp.vec3(wp.float32(drag[0]), wp.float32(drag[1]), 0.0)
+
+@wp.kernel
+def followKernel(velocities: wp.array(dtype = wp.vec3d), shares: wp.array(dtype = wp.float64),
+                 lagged: wp.array2d(dtype = wp.vec2d)):
+
+    '''`plateDrag.PlateDrag.follow`: each lagged copy closes its share of the way to the velocity.'''
+
+    i, n = wp.tid()
+    v = velocities[i]
+    lagged[i, n] = lagged[i, n] + shares[n] * (wp.vec2d(v[0], v[1]) - lagged[i, n])
+
+@wp.kernel
+def probeKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), kind: int, fluid: wp.array(dtype = wp.uint8),
+                densities: wp.array(dtype = float), pressures: wp.array(dtype = float), masses: wp.array(dtype = float),
+                lengths: wp.array(dtype = float), maxLength: float, sigmaUnit: float, dims: int,
+                probes: wp.array(dtype = wp.vec3), probeLength: float, gravity: wp.vec3, pivot: wp.vec3,
+                rateSquared: float, angular: float, result: wp.array(dtype = float), volumes: wp.array(dtype = float)):
+
+    '''
+
+    `sphSolver.probedWallPressure` at each probe point: the fluid's pressure carried to the point
+    with the walls' body force (`frameBody`), and the fluid volume its support holds. Separations
+    come from the float32 points alone, good to about 1e-7 of the distance from the origin.
+
+    '''
+
+    k = wp.tid()
+    point = probes[k]
+    reach = probeLength + maxLength
+    body = frameBody(gravity, point - pivot, rateSquared, angular, dims)
+    weight = float(0.0)
+    total = float(0.0)
+    volume = float(0.0)
+    query = wp.hash_grid_query(grid, point, reach)
+    j = int(0)
+    while wp.hash_grid_query_next(query, j):
+        if fluid[j] == wp.uint8(0):
+            continue
+        d = point - points[j]
+        r = wp.length(d)
+        h = 0.5 * (probeLength + lengths[j])
+        if r >= 2.0 * h:
+            continue
+        value = kernelValue(r, h, normalization(sigmaUnit, h, dims), kind)
+        weight += value
+        volume += value * masses[j] / densities[j]
+        total += value * (pressures[j] + densities[j] * wp.dot(body, d))
+    pressure = float(0.0)
+    if weight > 0.0:
+        pressure = total / weight
+    result[k] = pressure
+    volumes[k] = volume
 
 @wp.kernel
 def shiftingFieldsKernel(grid: wp.uint64, points: wp.array(dtype = wp.vec3), lows: wp.array(dtype = wp.vec3),
@@ -1226,8 +1428,9 @@ def kick(velocities: wp.array(dtype = wp.vec3d), accelerations: wp.array(dtype =
 
     '''
 
-    v += a dt on the fluid. With `budget`, each part of a (`accelerationKernel`) and gravity add
-    their work m a . (v + v') / 2 dt to `energies`, columns 0 to 4.
+    v += a dt on the fluid. With `budget`, each part of a (`accelerationKernel`) and gravity at rest
+    add their work m a . (v + v') / 2 dt to `energies`, columns 0 to 4, and the rolling frame's part
+    and the standoff force's to columns 14 and 15.
 
     '''
 
@@ -1243,6 +1446,8 @@ def kick(velocities: wp.array(dtype = wp.vec3d), accelerations: wp.array(dtype =
             for part in range(4):
                 energies[i, part] = energies[i, part] + mass * wp.dot(double(parts[i, part]), mean) * timeStep
             energies[i, 4] = energies[i, 4] + mass * wp.dot(double(gravity), mean) * timeStep
+            for part in range(2):
+                energies[i, 14 + part] = energies[i, 14 + part] + mass * wp.dot(double(parts[i, 4 + part]), mean) * timeStep
     velocities32[i] = single(velocity)
 
 @wp.kernel
@@ -1330,6 +1535,34 @@ def clampEnergy(mass: wp.float64, startPosition: wp.vec3d, startVelocity: wp.vec
 
     return mass * (wp.float64(0.5) * (wp.dot(velocity, velocity) - wp.dot(startVelocity, startVelocity))
                    - wp.dot(gravity, position - startPosition))
+
+@wp.kernel
+def standoffKernel(points: wp.array(dtype = wp.vec3), fluid: wp.array(dtype = wp.uint8), lower: wp.vec3, upper: wp.vec3,
+                   dims: int, openTop: int, standoff: float, scale: float, accelerations: wp.array(dtype = wp.vec3),
+                   budget: int, parts: wp.array2d(dtype = wp.vec3)):
+
+    '''`ContainerBoundary.standoffAccelerations` added to each fluid particle's acceleration: scale (1 - d / r0)^2
+    along each face's inward normal within r0 = `standoff` of it, d the distance from the face, zero past it.
+    With `budget` it goes to `parts` column 5.'''
+
+    i = wp.tid()
+    if fluid[i] == wp.uint8(0):
+        return
+    x = points[i]
+    a = wp.vec3(0.0, 0.0, 0.0)
+    for axis in range(dims):
+        below = wp.max(x[axis] - lower[axis], 0.0)
+        if below < standoff:
+            gap = 1.0 - below / standoff
+            a[axis] = a[axis] + scale * gap * gap
+        if axis < dims - 1 or openTop == 0:
+            above = wp.max(upper[axis] - x[axis], 0.0)
+            if above < standoff:
+                gap = 1.0 - above / standoff
+                a[axis] = a[axis] - scale * gap * gap
+    accelerations[i] = accelerations[i] + a
+    if budget != 0:
+        parts[i, 5] = a
 
 @wp.kernel
 def enforceContainer(positions: wp.array(dtype = wp.vec3d), velocities: wp.array(dtype = wp.vec3d),
@@ -1839,6 +2072,9 @@ class PairSums:
         self._noBudget = {name: wp.zeros(shape, dtype = dtype, device = self.device)
                           for name, (shape, dtype) in budgetLayout(1).items()}
         self._enforcement: tuple | None = None
+        self._standoff: list | None = None                               # the container's standoff force
+        self.wallFriction = 0.0                                          # K nu rho0 at no-slip walls [kg/(m s)]
+        self._plates: dict | None = None                                 # the front and back walls' drag (`setPlates`)
         self._wallSlot = 0                                               # where the offshore wall's inputs start
         self._paddle: dict | None = None
         self._bodies: dict | None = None
@@ -1850,6 +2086,14 @@ class PairSums:
         self._dampers: list[tuple[float, float, float]] = []             # (start, span, rate) of each damping zone
         self._pressureTable: tuple | None = None                         # (values, start, spacing) of the surface pressure
         self._stretches: tuple | None = None                             # (stretches, totals, unit)
+        # A rolling tank's frame (`setFrame`): its pivot [m], theta' [rad/s] and theta'' [rad/s^2], and
+        # the unit vector against its turned gravity that the hydrostatic diffusion measures height along
+        self._frame = {'pivot': wp.vec3(0.0, 0.0, 0.0), 'rate': 0.0, 'angular': 0.0, 'rolling': False,
+                       'turned': False}
+        self._probes: tuple | None = None                                # (points, pressures, volumes) of `setProbes`
+        upward = np.zeros(3)
+        upward[dimensions - 1] = 1.0
+        self._upward = wp.vec3(*upward)
 
     # -- Private Helper Methods -- #
     def _reserve(self, count: int) -> None:
@@ -1872,6 +2116,8 @@ class PairSums:
         if self.closure['enabled']:
             fields['eddyAlphas'] = float
             fields['eddyDeltas'] = float
+        if self.wallFriction > 0.0:
+            fields['wallVelocities'] = wp.vec3
         self._device ={name: wp.zeros(capacity, dtype = dtype, device = self.device) for name, dtype in fields.items()}
         if self.trackEnergy:
             self._device.update({name: wp.zeros(shape, dtype = dtype, device = self.device)
@@ -1960,7 +2206,7 @@ class PairSums:
         gradients = d['densityGradients'] if self.renormalizedDiffusion else self._noGradients
         deltas = d['eddyDeltas'] if closure['enabled'] else self._noScalars
         return [diffusion['mode'], diffusion['factor'], d['densities'], d['deviations'], diffusion['referenceDensity'],
-                diffusion['gravityOverSound'], self.dimensions - 1, corrections, int(self.correctContinuity), gradients,
+                diffusion['gravityOverSound'], self._upward, corrections, int(self.correctContinuity), gradients,
                 int(closure['enabled']), deltas, 2.0 * closure['soundSpeed']]
 
     def _correct(self) -> None:
@@ -2244,6 +2490,72 @@ class PairSums:
             self._allocate('corrections', wp.mat33)
             self._allocate('densityGradients', wp.vec3)
 
+    def setWallFriction(self, kinematicViscosity: float, referenceDensity: float) -> None:
+
+        '''
+
+        No-slip walls (`SimulationConfig.wallFriction`): the physical viscosity between fluid and
+        wall particles, on the host's sums and the device steps alike.
+
+        Parameters:
+        -----------
+        kinematicViscosity : float
+            nu [m^2/s]; 0 leaves the walls free-slip
+        referenceDensity : float
+            rho0 [kg/m^3]
+
+        '''
+
+        self.wallFriction = 2.0 * (self.dimensions + 2) * float(kinematicViscosity) * float(referenceDensity)
+        if self.wallFriction > 0.0:
+            self._allocate('wallVelocities', wp.vec3)
+
+    def _addWallFriction(self, accelerations: wp.array) -> None:
+
+        '''Add the no-slip walls' friction to the fluid's accelerations, from the velocities and densities on the device.'''
+
+        if self.wallFriction == 0.0:
+            return
+        d = self._device
+        self._launch(wallVelocityKernel, self._geometry + [d['fluid'], d['velocities']] + self._lengthInputs
+                     + [d['wallVelocities']])
+        self._launch(wallFrictionKernel, self._geometry + [d['fluid'], d['velocities'], d['wallVelocities'],
+                                                           d['densities'], d['masses']] + self._lengthInputs
+                     + [self.wallFriction, accelerations])
+
+    def setPlates(self, plates) -> None:
+
+        '''
+
+        The drag of a 2D tank's front and back walls on the device steps (`SimulationConfig.plateGap`).
+        Host-driven steps add it on the host.
+
+        Parameters:
+        -----------
+        plates : plateDrag.PlateDrag | None
+            The drag; None for none
+
+        '''
+
+        if plates is None:
+            self._plates = None
+            return
+        self._plates = {'drag': plates, 'total': plates.steady + float(plates.weights.sum()), 'lagged': None,
+                        'weights': wp.array(plates.weights, dtype = wp.float64, device = self.device),
+                        'shares': wp.zeros(plates.terms, dtype = wp.float64, device = self.device)}
+
+    def pushLagged(self, lagged: np.ndarray) -> None:
+
+        '''Copy the velocities' lagged copies to the device, shape (N, terms, 2) [m/s].'''
+
+        self._plates['lagged'] = wp.array(np.ascontiguousarray(lagged, dtype = float), dtype = wp.vec2d, device = self.device)
+
+    def pullLagged(self) -> np.ndarray:
+
+        '''The lagged copies back from the device, shape (N, terms, 2) [m/s].'''
+
+        return self._plates['lagged'].numpy().copy()
+
     def setWallPressure(self, extrapolated: bool) -> None:
 
         '''
@@ -2397,6 +2709,7 @@ class PairSums:
                      + self._lengthInputs + [soundSpeed, alpha, boundaryViscosityFactor, wp.vec3(*g)]
                      + self._viscosityInputs + self._momentumInputs + self._surfaceInputs
                      + [self._device['vector'], 0, self._noBudget['accelerationParts']])
+        self._addWallFriction(self._device['vector'])
 
         return self._download('vector')
 
@@ -2439,9 +2752,100 @@ class PairSums:
         self._launch(wallPressureKernel, self._geometry + [
             self._device['fluid'], self._upload('densities', densities), self._upload('pressures', pressures)]
             + self._lengthInputs + [wp.vec3(*g), float(referenceDensity),
-            float(referenceDensity * soundSpeed**2 / taitExponent), self._device['densities64']] + self._surfaceInputs)
+            float(referenceDensity * soundSpeed**2 / taitExponent), self._device['densities64']] + self._surfaceInputs
+            + self._frameInputs)
 
         return self._download('pressures')
+
+    @property
+    def _frameInputs(self) -> list:
+        '''The wall pressure kernel's rolling-frame arguments: pivot, theta'^2 and theta''.'''
+        frame = self._frame
+        return [frame['pivot'], frame['rate']**2, frame['angular']]
+
+    def setFrame(self, gravity: np.ndarray, pivot: np.ndarray, rate: float, acceleration: float) -> None:
+
+        '''
+
+        A rolling tank's frame for the steps that follow (`rollingTank`): gravity in the tank's
+        axes, which the accelerations and the walls' pressure take, the pivot, theta' and theta''
+        for the frame's other terms, and the hydrostatic diffusion's height along the turned
+        gravity. Zero rates with the configured gravity take the frame off.
+
+        Parameters:
+        -----------
+        gravity : np.ndarray
+            Gravity in the tank's axes, shape (dim,) [m/s^2]
+        pivot : np.ndarray
+            A point on the roll axis, shape (dim,) [m]
+        rate, acceleration : float
+            theta' [rad/s] and theta'' [rad/s^2]
+
+        '''
+
+        g, center = np.zeros(3), np.zeros(3)
+        g[:self.dimensions] = gravity
+        center[:self.dimensions] = pivot
+        magnitude = float(np.linalg.norm(g))
+        upward = np.zeros(3)
+        upward[self.dimensions - 1] = 1.0
+        if magnitude > 0.0:
+            upward = -g / magnitude
+        self._upward = wp.vec3(*upward)
+        self._frame = {'pivot': wp.vec3(*center), 'rate': float(rate), 'angular': float(acceleration),
+                       'rolling': rate != 0.0 or acceleration != 0.0, 'turned': bool(np.any(g[:self.dimensions - 1] != 0.0))}
+        if self.physics:
+            # gravity64 stays the configured gravity, which the energy budget's heights are taken along
+            self.physics['gravity'] = wp.vec3(*g)
+
+    def setProbes(self, points: np.ndarray | None) -> None:
+
+        '''Points on the walls that `probe` reads, shape (M, dim) [m]; None for none.'''
+
+        if points is None or len(points) == 0:
+            self._probes = None
+            return
+        points = np.atleast_2d(np.asarray(points, dtype = float))
+        padded3 = np.zeros((len(points), 3))
+        padded3[:, :self.dimensions] = points
+        self._probes = (wp.array(padded3, dtype = wp.vec3, device = self.device),
+                        wp.zeros(len(points), dtype = float, device = self.device),
+                        wp.zeros(len(points), dtype = float, device = self.device))
+
+    def probe(self, gravity: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+
+        '''
+
+        The pressure at each point `setProbes` set, from the device's densities and pressures as they
+        stand (`probeKernel`), with `gravity` and the frame `setFrame` set.
+
+        Returns:
+        --------
+        tuple : pressures (M,) [Pa], fluid volume sums (M,) [-]
+
+        '''
+
+        points, result, volumes = self._probes
+        g = np.zeros(3)
+        g[:self.dimensions] = gravity
+        d = self._device
+        wp.launch(probeKernel, dim = len(result), inputs = [
+            self.grid.id, d['points'], self.kind, d['fluid'], d['densities'], d['pressures'], d['masses']]
+            + self._lengthInputs + [points, self.smoothingLength, wp.vec3(*g)] + self._frameInputs + [result, volumes],
+            device = self.device)
+
+        return result.numpy().astype(float), volumes.numpy().astype(float)
+
+    def addRotation(self, accelerations: wp.array, velocities: wp.array) -> None:
+
+        '''Add the frame's Euler, centrifugal and Coriolis terms to the fluid's device accelerations.'''
+
+        frame = self._frame
+        turn = np.zeros(3)
+        turn[:self.dimensions] = np.array(self.physics['gravity'])[:self.dimensions] - self.physics['gravity64']
+        self._launch(rotationKernel, [self._device['points'], velocities, self._device['fluid'], frame['pivot'],
+                                      frame['rate'], frame['angular'], self.dimensions, accelerations,
+                                      int(self.trackEnergy), wp.vec3(*turn), self._budget['accelerationParts']])
 
     def shepardDensity(self, densities: np.ndarray) -> np.ndarray:
 
@@ -2482,12 +2886,17 @@ class PairSums:
         g = np.zeros(3)
         g[:self.dimensions] = self.physics['gravity64'] if self.physics else 0.0
         budget = [int(self.trackEnergy), d['masses'], wp.vec3d(*g), self._budget['energies']]
+        self._standoff = None
         if boundary is None:
             self._enforcement = None
         elif isinstance(boundary, ContainerBoundary):
             lower, upper = np.zeros(3), np.zeros(3)
             lower[:self.dimensions] = boundary.containerMin
             upper[:self.dimensions] = boundary.containerMax
+            if boundary.standoffStrength != 0.0:
+                # beta / r0, which each launch takes times c0^2
+                self._standoff = [wp.vec3(*lower), wp.vec3(*upper), boundary.dimensions, 1 if boundary.openTop else 0,
+                                  float(boundary.standoff), float(boundary.standoffStrength / boundary.standoff)]
             self._enforcement = (enforceContainer, [d['positions'], d['velocities64'], d['fluid'], wp.vec3d(*lower),
                                                     wp.vec3d(*upper), boundary.dimensions,
                                                     1 if boundary.openTop else 0] + budget)
@@ -2788,7 +3197,7 @@ class PairSums:
         if self.extrapolateWalls:
             self._launch(wallPressureKernel, self._geometry + [d['fluid'], d['densities'], d['pressures']]
                          + self._lengthInputs + [physics['gravity'], physics['referenceDensity'], physics['stiffness'],
-                                                 d['densities64']] + self._surfaceInputs)
+                                                 d['densities64']] + self._surfaceInputs + self._frameInputs)
         self._viscousGradients()
         self._momentumMatrices()
         self._launch(accelerationKernel, self._geometry + [d['velocities'], d['densities'], d['pressures'], d['masses'],
@@ -2796,6 +3205,18 @@ class PairSums:
             physics['soundSpeed'], physics['alpha'], physics['boundaryViscosityFactor'], physics['gravity']]
                      + self._viscosityInputs + self._momentumInputs + self._surfaceInputs
                      + [d['accelerations'], int(self.trackEnergy), budget['accelerationParts']])
+        self._addWallFriction(d['accelerations'])
+        # A tank held at an angle turns gravity without a rate, which only the budget needs to see
+        if self._frame['rolling'] or (self.trackEnergy and self._frame['turned']):
+            self.addRotation(d['accelerations'], d['velocities'])
+        if self._plates is not None:
+            self._launch(plateDragKernel, [d['velocities64'], d['fluid'], self._plates['lagged'], self._plates['weights'],
+                                           self._plates['total'], d['accelerations']])
+        if self._standoff is not None:
+            *geometry, perSound = self._standoff
+            self._launch(standoffKernel, [d['points'], d['fluid']] + geometry
+                         + [perSound * physics['soundSpeed']**2, d['accelerations'], int(self.trackEnergy),
+                            budget['accelerationParts']])
         self._maxima.zero_()
         self._launch(fluidMaxima, [d['velocities64'], d['accelerations'], d['fluid'], self._maxima])
         maxima = self._maxima.numpy()
@@ -2820,7 +3241,12 @@ class PairSums:
         g = np.zeros(3)
         g[:self.dimensions] = physics['gravity64']
         self._launch(kick, [d['velocities64'], d['accelerations'], d['fluid'], timeStep, d['velocities'], tracked,
-                            budget['accelerationParts'], d['masses'], physics['gravity'], budget['energies']])
+                            budget['accelerationParts'], d['masses'], wp.vec3(*g), budget['energies']])
+        if self._plates is not None:
+            plates = self._plates
+            plates['shares'].assign(plates['drag'].followed(timeStep))
+            wp.launch(followKernel, dim = (self.count, plates['drag'].terms),
+                      inputs = [d['velocities64'], plates['shares'], plates['lagged']], device = self.device)
         if self.diffusion['mode'] != 0:
             self._launch(toDeviation, [d['densities64'], self.diffusion['referenceDensity'], d['deviations']])
         if self.needsCorrections:
