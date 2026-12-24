@@ -30,9 +30,9 @@ The frame's terms are checked against their closed form, and a free particle und
 the pivot at -theta' as a particle at rest in the ground must (tests/testRollingTank.py). The
 solver with the frame on is judged against linear sloshing theory for SPHERIC test 10's tank rolled
 0.5 degrees about the center of its floor (`pysurf.sloshingTheory`, roadmap item 30c): at L / 484
-the dynamic pressure at two wall sensors is within 0.87 and 1.03 percent RMS of the theory's
-largest value (band 5 percent). It is also judged against the benchmark's measured impacts (item
-30d; validation/wallPressure/README.md).
+the dynamic pressure at two wall sensors is within 1.05 and 1.62 percent RMS of the theory's
+largest value (band 5 percent). Against the benchmark's measured impacts (item 30d) it has no
+verdict, and is not validated for impact pressure (validation/wallPressure/README.md).
 
 Sean Bowman [12/22/2026]
 
