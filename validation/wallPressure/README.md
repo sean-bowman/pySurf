@@ -12,6 +12,7 @@ The standoff force pushes fluid within half a spacing of a face back along the f
 - [Wall friction in a channel](#wall-friction-in-a-channel)
 - [Front and back walls](#front-and-back-walls)
 - [SPHERIC test 10](#spheric-test-10)
+  - [Surface against the laboratory's videos](#surface-against-the-laboratorys-videos)
 - [Limits of the model](#limits-of-the-model)
 - [Figures](#figures)
 - [Running](#running)
@@ -29,6 +30,7 @@ The criteria were set before any run, on 2026-12-22 and for the plates on 2026-1
 | plates, start | a flow from rest between plates | plane Poiseuille start-up, closed form | 0.89 percent RMS of the steady mean | 1 percent | pass |
 | plates, roll | sensors 2 and 6, plates 62 mm apart, L / 242 | linear theory between plates | 0.43 and 0.58 percent RMS of the theory's largest | 5 percent | pass |
 | plates, roll | sensors 2 and 6, plates 20 mm apart, L / 242 | linear theory between plates | 0.44 and 0.48 percent RMS of the theory's largest | 5 percent | pass |
+| none set | surface along the tank, lateral oil with friction and drag, L / 968 | the laboratory's video | 4.4 to 9.0 mm RMS at the four impacts, fill 93 mm | none | reading |
 | 30d A to D | four cases, L / 1936 | SPHERIC test 10 | no run at L / 1936 | see [Criteria](#criteria) | none |
 
 The rolling frame, the walls' pressure in it and the probes reproduce linear theory within 2 percent RMS. Test 10 has no verdict: its criteria are judged at L / 1936, which has not been run. At L / 484 and L / 968 every run misses criterion A, the impacts' timing, and the peaks fall outside their bands in all but one, so the model is not validated for impact pressure. [Results](#results) gives the readings.
@@ -172,8 +174,37 @@ Readings, not verdicts: the criteria are judged at L / 1936. `test10.py compare`
 
 - **Lateral water.** The first three impacts are within 0.02 T at both spacings. The fourth stays under the impact threshold. The first peak is five to six times the 102 runs' median. The record moves 10 percent RMS from L / 484 to L / 968, so it is not converged.
 - **Lateral oil.** The front and back walls set the timing. Without their drag the oil arrives 0.03 to 0.06 T early and its first peak is 106 to 155 mbar against 6.8. With it the first three impacts are within 0.012 T, the fourth is 0.025 T late, and the peaks come down to 9 to 12.4 mbar, still above their bands. The record moves 2.7 percent RMS from L / 484 to L / 968, so resolution does not explain the rest of the excess; its cause is not known.
-- **Roof water.** The first two impacts reach sensor 3 and the third and fourth do not, at both spacings. The scheme's budget at L / 242 (`rollEnergy.py`) shows where the energy goes: by 5.58 s the roll has put in 194 J per meter of width, the wave holds 36 and the scheme has lost 157, of which density diffusion takes 67 percent, viscosity 26 and the walls 7. The wave peaks at 58 J/m near 2.7 s; after that the scheme loses more than the roll puts in.
+- **Roof water.** The first two impacts reach sensor 3 and the third and fourth do not, at both spacings. The scheme's budget at L / 242 (`rollEnergy.py`) shows where the energy goes: by 5.58 s the roll has put in 194 J per meter of width, the wave holds 36 and the scheme has lost 157, of which density diffusion takes 67 percent, viscosity 26 and the walls 7. The wave peaks at 58 J/m near 2.7 s; after that the scheme loses more than the roll puts in. The videos show a wave of about the right size that runs ahead of the laboratory's ([Surface against the laboratory's videos](#surface-against-the-laboratorys-videos)), so the loss alone does not explain the missing impacts.
 - **Roof oil.** At L / 484 with free slip the oil strikes the roof a full period before the measured first impact, and nothing reaches the sensor at the second and third.
+
+### Surface against the laboratory's videos
+
+The package's 300 frames a second videos show the whole tank, so they give the liquid's surface as well as the sensor's record. `surfaceVideo.py` reads it every 10 mm along the tank and 20 ms in time, to 0.42 m either side of the middle; the tank's frame hides the last 30 mm at each end wall. The roll alone sets the clock, and the still level sets the height's zero, which calibrates one offset per case. These are readings: no criterion was set for the surface before the runs.
+
+| Video | Tracked roll off the record's, RMS | Offset the still level needed | Drift of the mean level, zero in a closed tank |
+| --- | --- | --- | --- |
+| Lateral oil | 0.05 degrees | +3.0 mm | +1.5 percent |
+| Lateral water | 0.08 degrees | -7.0 mm | +8.5 percent, spray read as water |
+| Roof water | 0.10 degrees | +0.6 mm | +1.1 percent |
+| Roof oil | 0.14 degrees | -1.4 mm | +0.6 percent |
+
+Medians of the frames within 0.105 s of each measured impact. The difference is the RMS along the tank at the same time. The lead is how far ahead of the laboratory the run is: the smallest shift of the video whose fit is within a tenth of the best.
+
+| Case | Walls | L / | Difference at impacts 1 to 4 [mm] | Lead at impacts 1 to 4 [T] |
+| --- | --- | --- | --- | --- |
+| Lateral water | free slip | 968 | 6.7, 14.6, 24.6, 25.2 | 0.001, 0.001, 0.004, 0.001 |
+| Lateral oil | free slip | 968 | 14.3, 21.2, 24.8, 21.5 | 0.060, 0.057, 0.058, 0.047 |
+| Lateral oil | friction | 484 | 12.3, 16.7, 19.3, 22.9 | 0.047, 0.067, 0.058, 0.052 |
+| Lateral oil | friction and drag | 484 | 4.4, 6.3, 7.8, 8.1 | 0.003, 0.003, 0.010, 0.203 |
+| Lateral oil | friction and drag | 968 | 4.4, 5.7, 7.4, 9.0 | 0.006, 0.002, 0.006, 0.000 |
+| Roof water | free slip | 242 | 7.3, 36.1, 57.8, 57.4 | 0.009, 0.039, 0.095, 0.176 |
+| Roof water | free slip | 968 | 6.3, 33.1, 63.1, 57.4 | 0.009, 0.033, 0.140, 0.187 |
+
+The 0.203 T at the oil's fourth impact is not a real lead: shifting the video there gains 1 to 2 mm of about 9, and the frames just after it read zero.
+
+- **Lateral oil.** With the walls' friction and drag the surface stays within 9 mm RMS of the laboratory's through the fourth impact, in a tank filled to 93 mm. Without the front and back walls it runs ahead and stands too high: 1.20 to 1.52 times the laboratory's size (the surface's standard deviation) period by period, against 1.07 to 1.15 with them.
+- **Lateral water.** The wave is on time at all four impacts, though the fourth stays under the sensor's threshold. The surface's difference grows to 25 mm, part of it spray that the video reads as water.
+- **Roof water.** The wave keeps 0.86 to 1.11 times the laboratory's size but runs further ahead each period from the third on, by 0.14 and 0.19 T at the third and fourth impacts at L / 968. L / 242 does the same, so finer spacing does not cure it. The cause is not known.
 
 ## Limits of the model
 
@@ -192,6 +223,7 @@ Readings, not verdicts: the criteria are judged at L / 1936. `test10.py compare`
 - `pm30d_peaks`: each case's first four peaks at every spacing against the 102 runs (B), with the face's middle point.
 - `pm30d_walls`: the cases run with the walls' friction and drag, their low-passed records and first four peaks beside the free slip run's.
 - `pm30d_energy`: the roof water run's energy at L / 242, put in, held and lost, and the losses by part of the scheme.
+- `pm30d_surface`: the lateral oil and roof water surfaces against the laboratory video's at each measured impact, and their lead and difference in time.
 - `pm30d_impacts`: every impact at 50 microseconds, the particles' impact nearest each measured one in time against the representative run.
 - `pm30d_frames_<case>`: the fluid near the sensor around each impact at L / 968, colored by speed.
 
@@ -202,7 +234,7 @@ Readings, not verdicts: the criteria are judged at L / 1936. `test10.py compare`
 ## Running
 
 ```bash
-python sphericTest10.py fetch                 # the package from SPHERIC's site into cache/ (236 MB, then 34 MB kept)
+python sphericTest10.py fetch                 # the package from SPHERIC's site into cache/ (236 MB, then 139 MB kept)
 python sphericTest10.py reference             # reference/sphericTest10.json from cache/
 python linearRoll.py roll --cells 484         # and still, and both at --cells 242
 python linearRoll.py compare                  # 30c's criterion over the records
@@ -216,10 +248,14 @@ python test10.py lateralOil --cells 484 --soundSpeed 60 --wallFriction --plates 
 python test10.py compare                      # A to D over the records
 python rollEnergy.py run roofWater            # the energy budget at L / 242, about 20 minutes
 python rollEnergy.py compare                  # the input, the loss and its shares
+python surfaceVideo.py track roofWater        # the laboratory's surface from its video, each case, into reference/
+python test10.py roofWater --cells 242 --soundSpeed 95 --frames rw.npz           # a run that keeps its fluid every 20 ms
+python surfaceVideo.py compare roofWater rw.npz --cells 242                      # its surface against the laboratory's
+python surfaceVideo.py read                   # the difference and the lead over the records
 python plotReadings.py --frames <folder>      # the figures, into temp/wallPressure
 ```
 
-The package states no terms of use, so it is not kept in the repository; cache/ is gitignored. Records go to results/, or to the folder the environment variable PYSURF_VALIDATION_RESULTS names.
+The package states no terms of use, so neither it nor any picture from its videos is kept in the repository; cache/ is gitignored, and reference/ holds the readings taken from it. Records go to results/, or to the folder the environment variable PYSURF_VALIDATION_RESULTS names.
 
 ## Sources
 

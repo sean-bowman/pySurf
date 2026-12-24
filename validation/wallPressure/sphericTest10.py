@@ -6,9 +6,9 @@ SPHERIC's sloshing wave impact benchmark (test 10; Souto-Iglesias and Botia-Vera
 package fetched from SPHERIC's site, and the readings the wall pressure runs are judged against.
 
 The package states no terms of use, so it is not kept in the repository: `fetch` downloads it
-(236 MB) into cache/ beside this file, which git ignores, and keeps its four records and four
-repeatability files. `reference/sphericTest10.json` holds what the criteria need from them: each
-case's fill, sensor, measured roll period, the representative run's impacts, and the statistics of
+(236 MB) into cache/ beside this file, which git ignores, and keeps its four records, four
+repeatability files and four videos of the full tank, which `surfaceVideo.py` reads.
+`reference/sphericTest10.json` holds what the criteria need from the first two: each case's fill, sensor, measured roll period, the representative run's impacts, and the statistics of
 the first four peaks over the 102 runs.
 
     case            fill        period              sensor
@@ -52,6 +52,9 @@ cases = {'lateralWater': {'record': 'lateral_water_1x.txt', 'peaks': 'Water_4fir
                        'fluid': 'water', 'fill': 0.3556, 'sensor': 3, 'periodRatio': 1.0},
          'roofOil': {'record': 'roof_oil_1x.txt', 'peaks': 'Oil_4first_peak_roof_impact_tto_1_H355_5_B1X.txt',
                      'fluid': 'oil', 'fill': 0.3556, 'sensor': 3, 'periodRatio': 1.0}}
+# The full tank at 300 frames a second, stored for playing at 30
+videos = {'lateralWater': 'lateral_impact_water_1x_full_300fps.avi', 'lateralOil': 'lateral_impact_oil_1x_full_300fps.avi',
+          'roofWater': 'roof_impact_water_1x_full_300fps.avi', 'roofOil': 'roof_impact_oil_1x_full_300fps.avi'}
 # The package's table 1, SI units: density [kg/m^3], kinematic viscosity [m^2/s], surface tension [N/m]. The table
 # lists the oil at 990 kg/m^3, but its own mu / nu = 0.045 / 5e-5 gives 900, and Part 0's table 1 (Souto-Iglesias et
 # al. 2011) gives 900; the water and glycerin rows satisfy mu / nu = rho. The oil is taken at 900.
@@ -62,7 +65,7 @@ percentiles = (5, 10, 25, 50, 75, 90, 95)
 
 def fetch() -> None:
 
-    '''Download the package and keep its records and repeatability files in cache/.'''
+    '''Download the package and keep its records, repeatability files and full-tank videos in cache/.'''
 
     cacheDir.mkdir(parents = True, exist_ok = True)
     archive = cacheDir / 'SPHERIC_TestCase10.zip'
@@ -71,7 +74,7 @@ def fetch() -> None:
         with urllib.request.urlopen(request) as response, open(archive, 'wb') as out:
             while chunk := response.read(1 << 20):
                 out.write(chunk)
-    wanted = {spec['record'] for spec in cases.values()} | {spec['peaks'] for spec in cases.values()}
+    wanted = {spec['record'] for spec in cases.values()} | {spec['peaks'] for spec in cases.values()} | set(videos.values())
     with zipfile.ZipFile(archive) as package:
         for member in package.infolist():
             name = Path(member.filename).name

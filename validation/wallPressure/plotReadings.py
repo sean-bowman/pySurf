@@ -21,6 +21,8 @@ Figures of the wall pressure records in results/ (or the folder PYSURF_VALIDATIO
   slip run's;
 - pm30d_energy.png: the roll's input, the energy the wave holds and the losses by term
   (rollEnergy.py), and the loss with the scheme's dissipation changed;
+- pm30d_surface.png: the runs' surfaces against the laboratory video's (surfaceVideo.py) at the
+  measured impacts of the lateral oil and roof water cases, and their lead and difference in time;
 - pm30d_impacts.png: every impact at 50 microseconds, the particles' impact nearest each measured
   one in time against the representative run, each drawn about its own peak;
 - pm30d_frames_<case>.png: the fluid near the sensor around each impact, colored by speed, from a
@@ -57,6 +59,7 @@ import linearRoll
 import plateFlow
 import rollEnergy
 import sphericTest10
+import surfaceVideo
 import test10
 
 named = palette.colors()
@@ -470,6 +473,57 @@ def energyFigure(options: argparse.Namespace) -> None:
     figure.tight_layout()
     save(figure, options.out, 'pm30d_energy.png')
 
+def surfaceFigure(options: argparse.Namespace) -> None:
+
+    '''The surface against the video's: profiles at each measured impact, and the lead and difference in time.'''
+
+    shown = {'lateralOil': (('484_friction', 'friction, L / 484', named['orange']), ('484_plates', 'friction and drag, L / 484', named['green'])),
+             'roofWater': (('968', 'free slip, L / 968', named['green']), ('242', 'free slip, L / 242', named['purple']))}
+    records = {(case, suffix): readRecord(f'surface_{case}_{suffix}') for case, runs in shown.items() for suffix, *_ in runs}
+    if not any(record is not None for record in records.values()):
+        print('surface: no surface records, figure skipped')
+        return
+    figure = plt.figure(figsize = (figureWidth, 10.4), constrained_layout = True)
+    rows = figure.subfigures(3, 1, height_ratios = [1.0, 1.0, 1.15])
+    x = 1000.0 * surfaceVideo.columns
+    for band, (case, runs) in zip(rows, shown.items()):
+        spec = test10.reference['cases'][case]
+        seenTimes, seen = surfaceVideo.readSurface(case)
+        axes = band.subplots(1, 4, sharey = True)
+        for k, (panel, time) in enumerate(zip(axes, spec['impactTimes'])):
+            panel.plot(x, 1000.0 * seen[np.argmin(np.abs(seenTimes - time))], color = measuredColor, linewidth = 2.4, label = 'laboratory video')
+            for suffix, label, color in runs:
+                record = records[case, suffix]
+                if record is not None:
+                    index = int(np.argmin(np.abs(np.array(record['times']) - time)))
+                    panel.plot(x, 1000.0 * np.array(record['surface'][index]), color = color, linewidth = 1.2, label = label)
+            panel.set_title(f'{caseLabels[case]}, impact {k + 1}, t = {time:.2f} s', fontsize = 10)
+            panel.set_ylim(0.0, 1000.0 * tankHeight if case.startswith('roof') else 300.0)
+            panel.set_xlabel('along the tank [mm]', fontsize = 9)
+        axes[0].set_ylabel('surface [mm]')
+        axes[0].legend(loc = 'lower right' if case.startswith('roof') else 'upper right', fontsize = 8)
+    lead, difference = rows[2].subplots(1, 2)
+    for case, runs in shown.items():
+        period = test10.reference['cases'][case]['period']
+        for suffix, label, color in runs:
+            record = records[case, suffix]
+            if record is None or suffix == '968':
+                continue
+            times = np.array(record['times']) / period
+            # A running median over a quarter period: single frames of flat water have no clear lead
+            half = max(int(0.125 / np.median(np.diff(times))), 1)
+            smooth = [float(np.median(record['lead'][max(i - half, 0):i + half + 1])) for i in range(len(times))]
+            # Before half a period the surface is nearly level and has no lead to read
+            moving = times > 0.5
+            lead.plot(times[moving], np.array(smooth)[moving], color = color, linewidth = 1.5, label = f'{caseLabels[case].lower()}, {label}')
+            difference.plot(times, 1000.0 * np.array(record['rms']), color = color, linewidth = 1.2, label = f'{caseLabels[case].lower()}, {label}')
+    lead.axhline(0.0, color = named['border'], linewidth = 1.0)
+    lead.set(title = 'How far the run is ahead of the laboratory', xlabel = 'time [periods]', ylabel = 'lead [T]')
+    difference.set(title = 'The surfaces\' difference at the same time', xlabel = 'time [periods]', ylabel = 'RMS along the tank [mm]')
+    for panel in (lead, difference):
+        panel.legend(loc = 'upper left', fontsize = 8)
+    save(figure, options.out, 'pm30d_surface.png')
+
 def impactsFigure(options: argparse.Namespace) -> None:
 
     '''
@@ -604,7 +658,8 @@ def framesFigure(options: argparse.Namespace) -> None:
         save(figure, options.out, f'pm30d_frames_{case}.png')
 
 figureMakers = {'setup': setupFigure, 'linearRoll': linearRollFigure, 'plates': platesFigure, 'records': recordsFigure,
-                'peaks': peaksFigure, 'walls': wallsFigure, 'energy': energyFigure, 'impacts': impactsFigure, 'frames': framesFigure}
+                'peaks': peaksFigure, 'walls': wallsFigure, 'energy': energyFigure, 'surface': surfaceFigure,
+                'impacts': impactsFigure, 'frames': framesFigure}
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description = 'Figures of the wall pressure records')
