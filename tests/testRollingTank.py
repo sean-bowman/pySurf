@@ -26,7 +26,6 @@ Sean Bowman [12/22/2026]
 '''
 
 import math
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -215,6 +214,31 @@ def testAStillTankProbeReadsHydrostatic(backend):
     assert last[3] == 0.0 and record['volumes'][-1, 3] == 0.0
     # A wet point on a flat wall holds about half a support of water
     assert record['volumes'][-1, :2] == pytest.approx([0.5, 0.5], abs = 0.08)
+
+def testProbesStayAKernelsSupportFromAPeriodicSeam():
+
+    spacing, width = 0.01, 0.2
+    solver = WcsphSolver(SimulationConfig(particleSpacing = spacing, dimensions = 3, domainMin = np.zeros(3),
+                                          domainMax = np.array([0.2, width, 0.2]), gravity = np.array([0.0, 0.0, -gravity]),
+                                          periodicWidth = width))
+    support = solver._config.supportRadius
+    solver.attachProbes(np.array([[0.0, 0.5 * width, 0.05], [0.0, 1.01 * support, 0.05]]))
+    for y in (0.5 * support, width - 0.5 * support):
+        with pytest.raises(ValueError, match = 'periodic seam'):
+            solver.attachProbes(np.array([[0.0, y, 0.05]]))
+    # A refused call leaves the probes as they were
+    assert len(solver.probeRecord['points']) == 2
+
+@needsCuda
+def testTakingOffNoRollLeavesTheDeviceAsItWas():
+
+    # Gravity off the vertical, as a sloped channel's: the diffusion's height stays the last axis's
+    boundary, particles = closedTank()
+    solver = solverFor(boundary, particles, 'gpu')
+    solver._config.gravity = np.array([1.0, -gravity])
+    before = np.array(solver._gpu._upward)
+    solver.attachRoll(None, pivot)
+    assert np.array_equal(np.array(solver._gpu._upward), before)
 
 def testTheHostProbeCarriesTheBodyForce():
 
@@ -473,12 +497,10 @@ def testTheEnergyBudgetAndAnInviscidSchemeRefuseTheWallsFriction():
     with pytest.raises(ValueError, match = 'kinematicViscosity'):
         solverFor(boundary, particles, 'numpy', wallFriction = True)
 
-def testLevelWaterInATiltedTankHoldsNoWaveEnergy(monkeypatch):
+def testLevelWaterInATiltedTankHoldsNoWaveEnergy(wallPressureModule):
 
     # The split's level potential against the centroid of level water found by quadrature
-    folder = Path(__file__).resolve().parents[1] / 'validation' / 'wallPressure'
-    monkeypatch.syspath_prepend(str(folder))
-    rollEnergy = pytest.importorskip('rollEnergy')
+    rollEnergy = wallPressureModule('rollEnergy')
     spec = rollEnergy.test10.reference['cases']['roofWater']
     spacing = rollEnergy.tankSpacing(242)
     depth, length = rollEnergy.latticeDepth(spec['fill'], spacing), rollEnergy.tankLength

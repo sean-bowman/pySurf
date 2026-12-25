@@ -18,11 +18,18 @@ run puts the windows back.
 imported pyplot already, in which case the environment variable arrives too late to choose the
 backend and only forcing it works.
 
+**A validation folder's modules load by name.** Several folders under validation/ hold a `common.py`,
+and the first one a session imports would answer for the rest. `wallPressureModule` loads the wall
+pressure scripts with their own and puts the session's modules back after the test.
+
 Sean Bowman [10/10/2026]
 
 '''
 
+import importlib
 import os
+import sys
+from pathlib import Path
 
 os.environ.setdefault('PYSURF_HEADLESS', '1')
 
@@ -45,3 +52,24 @@ def closeFiguresAfterEveryTest():
     yield
 
     plt.close('all')
+
+@pytest.fixture
+def wallPressureModule(monkeypatch):
+
+    '''
+
+    A loader of validation/wallPressure's scripts by name, each with that folder's own `common`. An
+    import that fails raises, so a test cannot skip itself over it.
+
+    '''
+
+    folder = Path(__file__).resolve().parents[1] / 'validation' / 'wallPressure'
+    names = [path.stem for path in folder.glob('*.py')]
+    held = {name: sys.modules.pop(name) for name in names if name in sys.modules}
+    monkeypatch.syspath_prepend(str(folder))
+
+    yield importlib.import_module
+
+    for name in names:
+        sys.modules.pop(name, None)
+    sys.modules.update(held)

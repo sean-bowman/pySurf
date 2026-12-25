@@ -13,6 +13,7 @@ The standoff force pushes fluid within half a spacing of a face back along the f
 - [Front and back walls](#front-and-back-walls)
 - [SPHERIC test 10](#spheric-test-10)
   - [Surface against the laboratory's videos](#surface-against-the-laboratorys-videos)
+  - [How the wave follows the roll](#how-the-wave-follows-the-roll)
 - [Limits of the model](#limits-of-the-model)
 - [Figures](#figures)
 - [Running](#running)
@@ -138,7 +139,7 @@ The roll is about plus and minus 4 degrees in every record. An impact is a run o
 | roofWater | 9.30 m/s | 95 m/s | 92,444; 369,776; 1,481,040 |
 | roofOil | 11.35 m/s | 115 m/s | 92,444; 369,776; 1,481,040 |
 
-Spacings are L / 484, 968 and 1936 (1.86, 0.93 and 0.465 mm; H/dx 50, 100 and 200 at the low fill), so the tank holds whole cells. Every case has run at L / 484, and all but roof oil at L / 968. L / 1936 and L / 968 at twice c0 have not: by the finished runs' step rates they need about 220 and 58 hours on an RTX 2070 SUPER. L / 968 also keeps the fluid every 10 ms within 0.1 s of each measured impact. Each run ends 0.3 s after the representative run's fourth impact.
+Spacings are L / 484, 968 and 1936 (1.86, 0.93 and 0.465 mm; H/dx 50, 100 and 200 at the low fill), so the tank holds whole cells. Every case has run at L / 484 and L / 968. L / 1936 and L / 968 at twice c0 have not: by the finished runs' step rates they need about 220 and 58 hours on an RTX 2070 SUPER. L / 968 also keeps the fluid every 10 ms within 0.1 s of each measured impact. Each run ends 0.3 s after the representative run's fourth impact.
 
 ### Criteria
 
@@ -168,14 +169,16 @@ Readings, not verdicts: the criteria are judged at L / 1936. `test10.py compare`
 | Lateral oil | friction and drag | 968 | +0.001, +0.003, +0.012, +0.025 | 10.0, 12.4, 9.6, 9.0 | 15.4 | -- |
 | Roof water | free slip | 484 | +0.006, -0.026, --, -- | 35.8, 51.6, --, -- | 10.6 | 2.4 |
 | Roof water | free slip | 968 | -0.015, -0.034, --, -- | 105.0, 24.5, --, -- | 10.9 | -- |
-| Roof oil | free slip | 484 | -0.068, --, --, -0.054 | 54.5, --, --, 15.4 | 12.2 | -- |
+| Roof oil | free slip | 484 | -0.068, --, --, -0.054 | 54.5, --, --, 15.4 | 12.2 | 3.2 |
+| Roof oil | free slip | 968 | -0.072, --, --, -- | 37.5, --, --, -- | 12.5 | -- |
+| Roof oil | friction and drag | 484 | --, --, --, -- | --, --, --, -- | 11.3 | -- |
 
-**Criterion C is weak in three of the four cases.** The record is near zero between impacts, so a sensor that never read anything would score 14.7 percent RMS on lateral water, 10.9 on roof water and 11.3 on roof oil, all inside the 15 percent band. Roof water at L / 968 scores the same 10.9 percent as silence, and roof oil at L / 484 scores worse. By this measure neither run does better at the roof sensor than no run at all, whatever the band says. On lateral oil silence scores 30.6 percent, and there the criterion separates the runs: free slip and friction alone do no better than silence, and friction with drag halves it.
+**Criterion C is weak in three of the four cases.** The record is near zero between impacts, so a sensor that never read anything would score 14.7 percent RMS on lateral water, 10.9 on roof water and 11.3 on roof oil, all inside the 15 percent band. Roof water at L / 968 scores the same 10.9 percent as silence. Roof oil scores worse at both spacings with free slip, and with friction and drag its sensor is silent. By this measure neither case does better at the roof sensor than no run at all, whatever the band says. On lateral oil silence scores 30.6 percent, and there the criterion separates the runs: free slip and friction alone do no better than silence, and friction with drag halves it.
 
 - **Lateral water.** The first three impacts are within 0.02 T at both spacings. The fourth stays under the impact threshold. The first peak is five to six times the 102 runs' median. The record moves 10 percent RMS from L / 484 to L / 968, so it is not converged.
 - **Lateral oil.** The front and back walls set the timing. Without their drag the oil arrives 0.03 to 0.06 T early and its first peak is 106 to 155 mbar against 6.8. With it the first three impacts are within 0.012 T, the fourth is 0.025 T late, and the peaks come down to 9 to 12.4 mbar, still above their bands. The record moves 2.7 percent RMS from L / 484 to L / 968, so resolution does not explain the rest of the excess; its cause is not known.
-- **Roof water.** The first two impacts reach sensor 3 and the third and fourth do not, at both spacings. The scheme's budget at L / 242 (`rollEnergy.py`) shows where the energy goes: by 5.58 s the roll has put in 194 J per meter of width, the wave holds 36 and the scheme has lost 157, of which density diffusion takes 67 percent, viscosity 26 and the walls 7. The wave peaks at 58 J/m near 2.7 s; after that the scheme loses more than the roll puts in. The videos show a wave of about the right size that runs ahead of the laboratory's ([Surface against the laboratory's videos](#surface-against-the-laboratorys-videos)), so the loss alone does not explain the missing impacts.
-- **Roof oil.** At L / 484 with free slip the oil strikes the roof a full period before the measured first impact, and nothing reaches the sensor at the second and third.
+- **Roof water.** The first two impacts reach sensor 3 and the third and fourth do not, at both spacings. The scheme's budget at L / 242 (`rollEnergy.py`) shows where the energy goes: by 5.58 s the roll has put in 194 J per meter of width, the wave holds 36 and the scheme has lost 157, of which density diffusion takes 67 percent, viscosity 26 and the walls 7. The wave peaks at 58 J/m near 2.7 s; after that the scheme loses more than the roll puts in. Neither dissipative term sets that loss: with half the density diffusion, or with no artificial viscosity, the other term takes up its share and the loss from 2.34 to 5.58 s changes by 3.5 and 2.5 percent. With no density diffusion at all it falls 11 percent, but that wave dies: it takes 15 percent less work from the roll and holds 24 J/m at the end. The videos show a wave of about the right size that runs ahead of the laboratory's ([Surface against the laboratory's videos](#surface-against-the-laboratorys-videos)), so the loss alone does not explain the missing impacts.
+- **Roof oil.** With free slip the oil reaches sensor 3 a full period before the measured first impact, at both spacings, and again 0.07 T before it. It misses the second and third. The fourth reads at L / 484 only, at 15 mbar; a late impact like it comes and goes between runs that differ in spacing or in the scheme's settings, so it is not evidence of a match. The record moves 3.2 percent RMS from L / 484 to L / 968, so resolution does not explain the misses. With friction and drag at L / 484 the sensor reads nothing at any time: the early impact goes, and the four measured ones do not appear.
 
 ### Surface against the laboratory's videos
 
@@ -199,17 +202,53 @@ Medians of the frames within 0.105 s of each measured impact. The difference is 
 | Lateral oil | friction and drag | 968 | 4.4, 5.7, 7.4, 9.0 | 0.006, 0.002, 0.006, 0.000 |
 | Roof water | free slip | 242 | 7.3, 36.1, 57.8, 57.4 | 0.009, 0.039, 0.095, 0.176 |
 | Roof water | free slip | 968 | 6.3, 33.1, 63.1, 57.4 | 0.009, 0.033, 0.140, 0.187 |
+| Roof oil | free slip | 968 | 32.9, 46.8, 38.2, -- | 0.076, 0.096, 0.108, -- |
+| Roof oil | friction and drag | 484 | 22.7, 25.3, 27.0, -- | 0.087, 0.087, 0.104, -- |
 
 The 0.203 T at the oil's fourth impact is not a real lead: shifting the video there gains 1 to 2 mm of about 9, and the frames just after it read zero.
 
 - **Lateral oil.** With the walls' friction and drag the surface stays within 9 mm RMS of the laboratory's through the fourth impact, in a tank filled to 93 mm. Without the front and back walls it runs ahead and stands too high: 1.20 to 1.52 times the laboratory's size (the surface's standard deviation) period by period, against 1.07 to 1.15 with them.
 - **Lateral water.** The wave is on time at all four impacts, though the fourth stays under the sensor's threshold. The surface's difference grows to 25 mm, part of it spray that the video reads as water.
-- **Roof water.** The wave keeps 0.86 to 1.11 times the laboratory's size but runs further ahead each period from the third on, by 0.14 and 0.19 T at the third and fourth impacts at L / 968. L / 242 does the same, so finer spacing does not cure it. The cause is not known.
+- **Roof water.** The wave keeps 0.86 to 1.11 times the laboratory's size but runs further ahead each period from the third on, by 0.14 and 0.19 T at the third and fourth impacts at L / 968. L / 242 does the same, so finer spacing does not cure it. The laboratory's wave slows once it strikes the roof and the run's does not ([How the wave follows the roll](#how-the-wave-follows-the-roll)).
+- **Roof oil.** With free slip at L / 968 the surface runs 0.076 to 0.108 T ahead and differs by 33 to 47 mm. With friction and drag at L / 484 the difference falls to 23 to 27 mm and the lead stays, 0.087 to 0.104 T.
+
+### How the wave follows the roll
+
+`surfaceVideo.py wave` follows the first sloshing mode through the surface: its size, its lag behind the roll, and the natural frequency and damping of the oscillator it behaves as under linear theory's forcing. The lag is a quarter of a period at resonance, which both roof cases sit at. An oscillator of known frequency and damping reads back within 1.5 percent (tests/testSurfaceVideo.py). These are readings with no criterion: they take the forcing as linear and the wave as one mode.
+
+| Roof water | Window's center [T] | 1.4 | 1.9 | 2.4 | 2.9 | 3.4 | 3.9 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Lag [T] | laboratory | 0.245 | 0.257 | 0.277 | 0.307 | 0.343 | 0.373 |
+| | free slip, L / 242 | 0.236 | 0.235 | 0.226 | 0.222 | 0.224 | 0.228 |
+| Natural frequency over the linear one | laboratory | 0.975 | 0.957 | 0.917 | 0.882 | 0.868 | 0.871 |
+| | free slip, L / 242 | 1.005 | 1.016 | 1.023 | 1.017 | 1.011 | 1.002 |
+| Damping, percent of critical | laboratory | 3.3 | 6.9 | 8.5 | 9.8 | 10.1 | 8.7 |
+| | free slip, L / 242 | 1.8 | 5.9 | 10.2 | 11.4 | 10.3 | 10.2 |
+
+| Roof oil | Window's center [T] | 1.4 | 1.9 | 2.4 | 2.9 | 3.4 | 3.9 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Lag [T] | laboratory | 0.271 | 0.284 | 0.298 | 0.311 | 0.319 | 0.326 |
+| | free slip, L / 242 | 0.235 | 0.233 | 0.225 | 0.222 | 0.226 | 0.234 |
+| | friction and drag, L / 484 | 0.253 | 0.265 | 0.270 | 0.265 | 0.258 | 0.256 |
+| Natural frequency over the linear one | laboratory | 0.944 | 0.938 | 0.934 | 0.934 | 0.933 | 0.930 |
+| | free slip, L / 242 | 1.007 | 1.018 | 1.024 | 1.011 | 1.001 | 0.992 |
+| | friction and drag, L / 484 | 0.967 | 0.970 | 0.988 | 1.002 | 1.001 | 0.993 |
+| Damping, percent of critical | laboratory | 7.1 | 7.8 | 8.9 | 9.7 | 10.2 | 10.4 |
+| | free slip, L / 242 | 2.1 | 6.5 | 10.5 | 11.3 | 10.6 | 10.4 |
+| | friction and drag, L / 484 | 5.4 | 6.6 | 9.1 | 11.0 | 11.1 | 10.7 |
+
+- **The run loses about the right energy and has the wrong timing.** Damping and size agree; the laboratory's wave slows by 13 percent from its first roof impact at 1.6 T on, and the run's does not. A free standing wave of this size would slow by 1.3 percent (third order; Tadjbakhsh and Keller 1960), so the wave's steepness does not explain the laboratory's.
+- **Friction and drag slow the oil's wave for a time.** Up to the measured first impact, 2.6 T, they bring its natural frequency to 0.95 to 0.99 of the linear one, against the laboratory's 0.93 to 0.94 and 1.01 to 1.02 with free slip. After it the frequency climbs back to 1.00 while the laboratory's stays, so the lag peaks at 0.27 T where the laboratory's reaches 0.33.
+- **The roof decides it.** In coarse trials at L / 60, whose records are not kept, half the sound speed, no artificial viscosity, no standoff force, and the walls' friction and drag each left the mean lag from 3 to 4.25 T within 0.013 T of the base run's 0.224 T; the laboratory's is 0.359. A roof raised to 0.8 m, out of the water's reach, gave 0.345 T there and at L / 121. That is no match: without a roof the wave grows to 226 mm against the laboratory's 136 mm.
+- **Suction explains part of it at most.** In the video the water hangs from the roof for 0.36 s after the first strike, against 0.12 s in the run, and sensor 3 reads 4 to 7 mbar below ambient for about as long. The scheme holds the pressure at zero or above, so its water cannot hang. An estimate from sensor 3's record, for one sensor and one mode, covers 17 to 54 percent of the difference in frequency. The rest has no tested cause.
 
 ## Limits of the model
 
 - **Single phase.** The lateral water impact traps air and breaks; the model has no air to cushion it. The package says the roof impacts trap none ("maybe more appropriate for monophasic models").
+- **No suction.** The scheme holds the water's and the walls' pressure at zero or above, so water leaves the roof at once where the laboratory's hangs from it below ambient pressure.
 - **Two dimensions.** The tank's front and back walls, b = 62 mm apart, add viscous damping the judged 2D runs lack. Their laminar Stokes layers alone damp a standing wave at zeta = sqrt(nu / 2 omega) / b of critical (an estimate): 3.5 percent for the oil at T1 and 4.0 percent at the lateral oil's period, against 0.5 percent for water. At resonance that is enough to change when the oil first reaches the roof.
+- **Thinned fluid under the roof.** From about 2.6 s on the roof runs hold 1 to 2.3 percent of their fluid at about twice the particle spacing, one smoothing length below the roof, for 0.06 to 0.14 s at a time; the lateral runs at L / 968 reach 5 to 6 percent. It is not physical, and its main cause is not known. Two suspects were tried on the free slip roof cases, in runs whose records are not kept. The first is the density floor of 0.9 rho0, which makes thinned fluid press back after a tenth's recompression: at L / 242 a floor of 0.1 left 0.72 (water) and 0.88 (oil) of the thinned share and clumped the particles, and with no floor the water run broke down at 2.5 s. The second is the kernel gradient correction in the continuity equation: without it 0.65 and 0.57 of the share remained. Neither moved the wave's lag by more than 0.014 T, and at L / 484 without the correction neither case gained an impact.
+- **Scatter.** Each row of the results is one run. Two roof oil runs at L / 242 with sound speeds 1 percent apart, whose records are not kept, read 12 and 62 mbar at the same impact, so a single run's peak says little against criterion B's band. Their wave lags agree within 0.002 T.
 - **Viscosity.** The scheme's artificial viscosity acts as about alpha h c0 / 8: for water at L / 1936 and c0 = 50 to 95 m/s, 0.9e-4 to 1.7e-4 m^2/s, two orders of magnitude above water's own and above the oil's 5e-5. The oil runs carry alpha 0.
 
 ## Figures
@@ -222,8 +261,9 @@ The 0.203 T at the oil's fourth impact is not a real lead: shifting the video th
 - `pm30d_records`: each case's sensor record against the representative run, at 1 ms with the impacts marked (A), and low-passed over the judged window (C) with the score of a silent sensor.
 - `pm30d_peaks`: each case's first four peaks at every spacing against the 102 runs (B), with the face's middle point.
 - `pm30d_walls`: the cases run with the walls' friction and drag, their low-passed records and first four peaks beside the free slip run's.
-- `pm30d_energy`: the roof water run's energy at L / 242, put in, held and lost, and the losses by part of the scheme.
+- `pm30d_energy`: the roof water run's energy at L / 242, put in, held and lost; the losses by part of the scheme; the loss with the density diffusion halved or off and with no artificial viscosity.
 - `pm30d_surface`: the lateral oil and roof water surfaces against the laboratory video's at each measured impact, and their lead and difference in time.
+- `pm30d_wave`: the roof cases' first sloshing mode, the laboratory's and the runs' that kept every frame: its lag behind the roll and the natural frequency it behaves with.
 - `pm30d_impacts`: every impact at 50 microseconds, the particles' impact nearest each measured one in time against the representative run.
 - `pm30d_frames_<case>`: the fluid near the sensor around each impact at L / 968, colored by speed.
 
@@ -247,11 +287,13 @@ python test10.py lateralWater --cells 1936 --soundSpeed 50 --checkpoint lw.pkl  
 python test10.py lateralOil --cells 484 --soundSpeed 60 --wallFriction --plates --tag plates    # with the walls' friction and drag
 python test10.py compare                      # A to D over the records
 python rollEnergy.py run roofWater            # the energy budget at L / 242, about 20 minutes
+python rollEnergy.py run roofWater --delta 0.05 --tag halfDiffusion              # and --diffusion none, and --alpha 0
 python rollEnergy.py compare                  # the input, the loss and its shares
 python surfaceVideo.py track roofWater        # the laboratory's surface from its video, each case, into reference/
 python test10.py roofWater --cells 242 --soundSpeed 95 --frames rw.npz           # a run that keeps its fluid every 20 ms
 python surfaceVideo.py compare roofWater rw.npz --cells 242                      # its surface against the laboratory's
 python surfaceVideo.py read                   # the difference and the lead over the records
+python surfaceVideo.py wave roofWater         # the first mode's lag, natural frequency and damping
 python plotReadings.py --frames <folder>      # the figures, into temp/wallPressure
 ```
 
@@ -265,5 +307,6 @@ The package states no terms of use, so neither it nor any picture from its video
 - Botia-Vera, E., Souto-Iglesias, A., Bulian, G. and Lobovsky, L. (2010). Three SPH novel benchmark test cases for free surface flows. 5th ERCOFTAC SPHERIC workshop.
 - Souto-Iglesias, A., Botia-Vera, E. and Bulian, G. (2011). Repeatability and two-dimensionality of model scale sloshing impacts. ISOPE.
 - Adami, S., Hu, X. Y. and Adams, N. A. (2012). A generalized wall boundary condition for smoothed particle hydrodynamics. Journal of Computational Physics 231(21), 7057-7075.
+- Tadjbakhsh, I. and Keller, J. B. (1960). Standing surface waves of finite amplitude. Journal of Fluid Mechanics 8(3), 442-451.
 - Batchelor, G. K. (1967). An Introduction to Fluid Dynamics. Cambridge University Press.
 - The annotated list: docs/references_wallPressure_2026-12-22.md.

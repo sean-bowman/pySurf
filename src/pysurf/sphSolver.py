@@ -386,10 +386,12 @@ class SimulationConfig:
     densityFilterInterval : int
         Steps between Shepard density resets; 0 for none
     densityFloor : float
-        Smallest fluid density, as a share of rho0; 0 for none. Below rho0 the pressure is already
-        zero, so a floor changes no pressure: it keeps a spray droplet whose neighbors have flown
-        apart from carrying a density near zero, which divides the artificial viscosity and the XSPH
-        weight of every pair it joins
+        Smallest fluid density, as a share of rho0; 0 for none. It keeps a spray droplet whose
+        neighbors have flown apart from carrying a density near zero, which divides the artificial
+        viscosity and the XSPH weight of every pair it joins. Below rho0 the pressure is zero, so
+        the floor adds none while fluid spreads; fluid held at the floor F reads rho0 again once
+        compressed to F of the volume it then has, however far it had spread, and presses back from
+        there
     initialSurface : float | Callable | None
         Free-surface elevation the starting density is hydrostatic beneath [m], as a level or a
         function of x; None starts every particle at the reference density
@@ -2820,6 +2822,8 @@ class WcsphSolver:
 
         config = self._config
         if motion is None:
+            if self._roll is None:
+                return
             self._roll, self._rollPivot, self._rollState = None, None, (0.0, 0.0, 0.0)
             if self._gpu is not None:
                 self._gpu.setFrame(np.asarray(config.gravity, dtype = float), np.zeros(config.dimensions), 0.0, 0.0)
@@ -2850,15 +2854,22 @@ class WcsphSolver:
         points : np.ndarray | None
             The probe points, shape (M, dim) [m]
 
+        Raises:
+        -------
+        ValueError : For points of another dimension, or within the kernel's support of a periodic
+            axis's ends, whose fluid across the seam the probes do not see.
+
         '''
 
-        self._probeRows = []
-        if points is None or len(points) == 0:
-            self._probePoints = None
-        else:
-            self._probePoints = np.atleast_2d(np.asarray(points, dtype = float)).copy()
-            if self._probePoints.shape[1] != self._config.dimensions:
-                raise ValueError(f'Probe points need {self._config.dimensions} coordinates.')
+        config = self._config
+        probes = None if points is None or len(points) == 0 else np.atleast_2d(np.asarray(points, dtype = float)).copy()
+        if probes is not None:
+            if probes.shape[1] != config.dimensions:
+                raise ValueError(f'Probe points need {config.dimensions} coordinates.')
+            width, support = config.periodicWidth, config.supportRadius
+            if width is not None and np.any(np.abs(probes[:, 1] - 0.5 * width) > 0.5 * width - support):
+                raise ValueError(f'Probes do not see across a periodic seam; keep them {support} m from its ends.')
+        self._probePoints, self._probeRows = probes, []
         if self._gpu is not None:
             self._gpu.setProbes(self._probePoints)
 

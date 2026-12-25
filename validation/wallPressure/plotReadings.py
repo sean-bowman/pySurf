@@ -23,6 +23,8 @@ Figures of the wall pressure records in results/ (or the folder PYSURF_VALIDATIO
   (rollEnergy.py), and the loss with the scheme's dissipation changed;
 - pm30d_surface.png: the runs' surfaces against the laboratory video's (surfaceVideo.py) at the
   measured impacts of the lateral oil and roof water cases, and their lead and difference in time;
+- pm30d_wave.png: how the roof cases' first sloshing mode follows the roll, the laboratory's from its
+  video and the runs' that kept every frame: its lag, and the natural frequency it behaves with;
 - pm30d_impacts.png: every impact at 50 microseconds, the particles' impact nearest each measured
   one in time against the representative run, each drawn about its own peak;
 - pm30d_frames_<case>.png: the fluid near the sensor around each impact, colored by speed, from a
@@ -426,6 +428,9 @@ def wallsFigure(options: argparse.Namespace) -> None:
         peaks.set_xlabel('measured impact')
         peaks.set_ylabel('peak [mbar]')
         peaks.set_title('Unfiltered peaks (B: the first two inside)', fontsize = 10)
+        # Room above the bands for the legend, on the log axis
+        low, high = peaks.get_ylim()
+        peaks.set_ylim(low, high * (high / low) ** 0.15)
         peaks.legend(loc = 'upper right', fontsize = 8)
     figure.tight_layout()
     save(figure, options.out, 'pm30d_walls.png')
@@ -523,6 +528,33 @@ def surfaceFigure(options: argparse.Namespace) -> None:
     for panel in (lead, difference):
         panel.legend(loc = 'upper left', fontsize = 8)
     save(figure, options.out, 'pm30d_surface.png')
+
+def waveFigure(options: argparse.Namespace) -> None:
+
+    '''The roof cases' first mode, the laboratory's and the runs': its lag behind the roll and its natural frequency.'''
+
+    shown = {'roofWater': (('242', 'free slip, L / 242', named['green']),),
+             'roofOil': (('242', 'free slip, L / 242', named['green']), ('484_plates', 'friction and drag, L / 484', named['orange']))}
+    figure, axes = plt.subplots(2, 2, figsize = (figureWidth, 8.0), sharex = True, sharey = 'col', constrained_layout = True)
+    for (lags, frequencies), (case, runs) in zip(axes, shown.items()):
+        spec, readings = test10.reference['cases'][case], surfaceVideo.caseWaves(case)
+        for suffix, label, color in (('laboratory', 'laboratory video', measuredColor),) + runs:
+            if suffix not in readings:
+                print(f'wave: no record of {case} {suffix} with every frame, left out')
+                continue
+            reading, line = readings[suffix], 2.4 if suffix == 'laboratory' else 1.5
+            lags.plot(reading['times'], reading['lag'], color = color, linewidth = line, label = label)
+            frequencies.plot(reading['windows'], reading['frequency'], color = color, linewidth = line, marker = 'o', markersize = 4, label = label)
+        for panel, level in ((lags, 0.25), (frequencies, 1.0)):
+            panel.axhline(level, color = named['border'], linewidth = 1.0)
+            for time in spec['impactTimes'][:4]:
+                panel.axvline(time / spec['period'], color = named['textMuted'], linewidth = 0.8, linestyle = ':')
+        lags.set(title = f'{caseLabels[case]}: the wave\'s lag behind the roll', ylabel = 'lag [T]')
+        frequencies.set(title = f'{caseLabels[case]}: the natural frequency it behaves with', ylabel = 'over the linear one')
+        lags.legend(loc = 'upper left', fontsize = 9)
+    for panel in axes[1]:
+        panel.set_xlabel('time [periods]; dotted, the measured impacts')
+    save(figure, options.out, 'pm30d_wave.png')
 
 def impactsFigure(options: argparse.Namespace) -> None:
 
@@ -658,7 +690,7 @@ def framesFigure(options: argparse.Namespace) -> None:
         save(figure, options.out, f'pm30d_frames_{case}.png')
 
 figureMakers = {'setup': setupFigure, 'linearRoll': linearRollFigure, 'plates': platesFigure, 'records': recordsFigure,
-                'peaks': peaksFigure, 'walls': wallsFigure, 'energy': energyFigure, 'surface': surfaceFigure,
+                'peaks': peaksFigure, 'walls': wallsFigure, 'energy': energyFigure, 'surface': surfaceFigure, 'wave': waveFigure,
                 'impacts': impactsFigure, 'frames': framesFigure}
 
 if __name__ == '__main__':

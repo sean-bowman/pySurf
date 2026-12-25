@@ -9,6 +9,7 @@ liquid's surface from them, in the tank's axes, and compares runs of `test10.py`
     python surfaceVideo.py compare <case> <frames.npz> --cells n [--tag t]
                                                                      results/surface_<case>_<cells>[_<tag>].json
     python surfaceVideo.py read                                      the readings over the records there are
+    python surfaceVideo.py wave <case>                               the first mode's size, lag and frequency
 
 **Tracking.** The tank's upright edges give each frame's roll angle, and their midline's swing gives the
 pivot. The liquid's color (oil: red less blue; water: green less blue) at half its contrast gives its edge.
@@ -30,6 +31,19 @@ best fit; `shiftedRms` is what is left there. Where shifting gains little the le
 the surface's standard deviation over a window, the run's over the video's. These are readings: no
 criterion was set for them before the runs.
 
+**The first mode.** `wave` fits the surface with the tank's first five modes and follows the first,
+b1. Its `lag` is how far it trails the roll in periods, from the first harmonic of each over one
+period; linear theory puts it at a quarter at resonance. `frequency` and `damping` are those of the
+oscillator that b1 behaves as under the linear theory's forcing,
+
+    b1'' + 2 g b1' + w^2 b1 = f(roll),    b1 = Re(z e^(i W t)),    W the roll's frequency
+    w^2 + 2 i g W = W^2 + (F - 2 i W z') / z    for z that varies slowly
+
+over 0.75 of a period, as shares of the linear natural frequency and of critical. They take the
+forcing as linear and the wave as one mode, so for a steep wave they are readings of how it behaves,
+not of its cause. tests/testSurfaceVideo.py checks that an oscillator of known frequency and damping
+reads them back.
+
 Sean Bowman [12/24/2026]
 
 '''
@@ -45,6 +59,7 @@ from scipy.ndimage import map_coordinates
 import common
 import test10
 from common import readRecord, tankHeight, tankLength, writeRecord
+from pysurf.sloshingTheory import LinearRollTank
 from sphericTest10 import cacheDir, loadRecord, videos
 
 width, height, frameRate, every = 640, 360, 300.0, 6                            # [px], [px], [1/s], frames between readings
@@ -55,6 +70,7 @@ gap = 0.008                                                                     
 reach = 0.35                                                                    # of a period, the lead's search either way
 ambiguity = 1.1                                                                 # over the least rms, the shifts that fit as well
 window = 0.105                                                                  # [s] about each impact
+everyFrame = 0.05                                                               # [s], the widest step of a run that kept all its frames
 referenceDir = common.here / 'reference'
 
 def liquid(image: np.ndarray, oil: bool) -> np.ndarray:
@@ -203,7 +219,7 @@ def read(record: dict) -> dict:
         inside = np.abs(times - center) < window
         impacts.append({name: float(np.median(series[inside])) for name, series in values.items()} if inside.any() else None)
     result = {'impacts': impacts}
-    if np.max(np.diff(times)) < 0.05:
+    if np.max(np.diff(times)) < everyFrame:
         seenTimes, seen = readSurface(record['case'])
         surface = np.array(record['surface'])
         sameTimes = np.array([np.interp(times, seenTimes, seen[:, column]) for column in range(seen.shape[1])]).T
@@ -217,9 +233,92 @@ def read(record: dict) -> dict:
 
     return result
 
+def firstMode(surfaces: np.ndarray, fill: float) -> np.ndarray:
+    '''b1 of each frame [m], positive at the left wall: the least squares fit of modes 0 to 4 over the columns.'''
+    shapes = np.array([np.cos(mode * np.pi * (columns / tankLength + 0.5)) for mode in range(5)]).T
+    return np.linalg.lstsq(shapes, (np.asarray(surfaces) - fill).T, rcond = None)[0][1]
+
+def modeForcing(angles: np.ndarray, accelerations: np.ndarray, fill: float) -> tuple[np.ndarray, float]:
+    '''The linear theory's forcing of b1 by the roll [m/s^2] (`LinearRollTank.solve`), and its natural frequency [rad/s].'''
+    tank = LinearRollTank(tankLength, fill, modes = 1)
+    frequency, wavenumber = float(tank.frequencies[0]), float(tank.wavenumbers[0])
+    scale = frequency**2 / (tank.gravity * tank.halfLength)
+    return -scale * (accelerations * tank.projections[0] - 2.0 * tank.gravity * angles / wavenumber**2), frequency
+
+def harmonic(times: np.ndarray, values: np.ndarray, period: float, centers: np.ndarray) -> np.ndarray:
+
+    '''z of values = Re(z e^(i W t)) plus a constant, W = 2 pi / period, over one period about each center.'''
+
+    result = np.zeros(len(centers), dtype = complex)
+    for index, center in enumerate(centers):
+        near = np.abs(times - center) <= 0.5 * period + 1e-9
+        phase = 2.0 * np.pi * times[near] / period
+        terms = np.column_stack([np.cos(phase), -np.sin(phase), np.ones(near.sum())])
+        real, imaginary, _ = np.linalg.lstsq(terms, values[near], rcond = None)[0]
+        result[index] = real + 1j * imaginary
+
+    return result
+
+def wave(times: np.ndarray, mode: np.ndarray, roll: dict, period: float, fill: float) -> dict:
+
+    '''
+
+    How the first mode follows the roll.
+
+    Parameters:
+    -----------
+    times, mode : np.ndarray
+        b1 in time [s], [m]
+    roll : dict
+        'times' [s], 'angles' [rad] and 'accelerations' [rad/s^2]
+    period, fill : float
+        The roll's period [s] and the still depth [m]
+
+    Returns:
+    --------
+    dict : 'times' [T], 'size' [m] and 'lag' [T] every eighth of a period; 'windows' [T], 'frequency' over
+        the linear natural one and 'damping' as a share of critical, over 0.75 of a period about each
+
+    '''
+
+    centers = np.arange(0.5, times[-1] / period - 0.5 + 1e-9, 0.125)
+    fine = np.arange(0.0, min(times[-1], roll['times'][-1]), 0.005)
+    angles, accelerations = (np.interp(fine, roll['times'], roll[name]) for name in ('angles', 'accelerations'))
+    forcing, natural = modeForcing(angles, accelerations, fill)
+    z, turning, force = (harmonic(at, values, period, centers * period)
+                         for at, values in ((times, mode), (fine, angles), (fine, forcing)))
+    # From a quarter ahead to three quarters behind, about the quarter of resonance
+    lag = (np.angle(turning / z) / (2.0 * np.pi) + 0.25) % 1.0 - 0.25
+    rolling, windows, frequency, damping = 2.0 * np.pi / period, [], [], []
+    for middle in np.arange(1.375, centers[-1] - 0.375 + 1e-9, 0.25):
+        near = np.abs(centers - middle) <= 0.375 + 1e-9
+        slope, mean = np.polyfit((centers[near] - middle) * period, z[near], 1)
+        stiffness = rolling**2 + (force[near].mean() - 2j * rolling * slope) / mean
+        windows.append(float(middle))
+        frequency.append(float(np.sqrt(max(stiffness.real, 0.0)) / natural))
+        damping.append(float(stiffness.imag / (2.0 * rolling * natural)))
+
+    return {'times': centers, 'size': np.abs(z), 'lag': lag, 'windows': np.array(windows),
+            'frequency': np.array(frequency), 'damping': np.array(damping)}
+
+def caseWaves(case: str) -> dict:
+
+    '''`wave` of a case's laboratory surface, and of each record that kept every frame, by the record's suffix.'''
+
+    spec, roll = test10.reference['cases'][case], loadRecord(case)
+    seenTimes, seen = readSurface(case)
+    surfaces = {'laboratory': (seenTimes, seen)}
+    for path in sorted(common.resultsDir.glob(f'surface_{case}_*.json')):
+        record = readRecord(path.stem)
+        if np.max(np.diff(record['times'])) < everyFrame:
+            surfaces[path.stem.removeprefix(f'surface_{case}_')] = (np.array(record['times']), np.array(record['surface']))
+
+    return {name: wave(times, firstMode(surface, spec['fill']), roll, spec['period'], spec['fill'])
+            for name, (times, surface) in surfaces.items()}
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description = 'Test 10\'s surface from the laboratory\'s videos, against the runs')
-    parser.add_argument('mode', choices = ['track', 'compare', 'read'])
+    parser.add_argument('mode', choices = ['track', 'compare', 'read', 'wave'])
     parser.add_argument('case', nargs = '?', choices = list(videos))
     parser.add_argument('frames', nargs = '?', help = 'a frames file of test10.py --frames')
     parser.add_argument('--cells', type = int, help = 'the run\'s cells along the tank')
@@ -236,6 +335,15 @@ if __name__ == '__main__':
         frameSurfaces = np.array([particleSurface(data[f'f{index}'], spacing) for index in range(len(frameTimes))])
         result = {'case': arguments.case, 'cells': arguments.cells, 'spacing': spacing, **compare(arguments.case, frameTimes, frameSurfaces)}
         writeRecord(f'surface_{arguments.case}_{arguments.cells}' + (f'_{arguments.tag}' if arguments.tag else ''), result)
+    elif arguments.mode == 'wave':
+        for name, reading in caseWaves(arguments.case).items():
+            print(name)
+            for label, series, scale, form in (('period [T]', 'windows', 1, '6.2f'), ('frequency', 'frequency', 1, '6.3f'),
+                                               ('damping [%]', 'damping', 100, '6.1f')):
+                print(f'  {label:12s}', ' '.join(format(scale * value, form) for value in reading[series]))
+            for label, series, scale, form in (('size [mm]', 'size', 1000, '6.0f'), ('lag [T]', 'lag', 1, '6.3f')):
+                print(f'  {label:12s}', ' '.join(format(scale * np.interp(at, reading['times'], reading[series]), form)
+                                                 for at in reading['windows']))
     else:
         for path in sorted(common.resultsDir.glob('surface_*.json')):
             print(path.stem, json.dumps(read(readRecord(path.stem))))

@@ -5,24 +5,22 @@
 Checks of the reading that sets a run's surface against the laboratory's video of SPHERIC test 10
 (`validation/wallPressure/surfaceVideo.py`), on the surfaces kept in reference/: a copy of the
 laboratory's surface moved in time reads back its lead and one left alone reads none, a lattice of
-particles reads its depth with a droplet above it left out, and the tracked surfaces hold the
-closed tank's volume.
+particles reads its depth with a droplet above it left out, the tracked surfaces hold the closed
+tank's volume, and an oscillator of known frequency and damping under the linear theory's forcing
+reads them back.
 
 Sean Bowman [12/24/2026]
 
 '''
 
-from pathlib import Path
-
 import numpy as np
 import pytest
-
-folder = Path(__file__).resolve().parents[1] / 'validation' / 'wallPressure'
+from scipy.integrate import solve_ivp
 
 @pytest.fixture
-def surfaceVideo(monkeypatch):
-    monkeypatch.syspath_prepend(str(folder))
-    return pytest.importorskip('surfaceVideo')
+def surfaceVideo(wallPressureModule):
+    pytest.importorskip('imageio_ffmpeg')
+    return wallPressureModule('surfaceVideo')
 
 @pytest.mark.parametrize('lead', [0.0, 0.05, 0.15])
 def testAShiftedCopyReadsItsLead(surfaceVideo, lead):
@@ -54,3 +52,31 @@ def testTheTrackedSurfaceHoldsTheTanksVolume(surfaceVideo, case, drift):
     fill = surfaceVideo.test10.reference['cases'][case]['fill']
     _, surface = surfaceVideo.readSurface(case)
     assert abs(surface.mean() / fill - 1.0) < drift
+
+def testTheFirstModeReadsItsSizeFromTheSurface(surfaceVideo):
+
+    # Modes 1 to 3 together: the fit takes the first alone
+    x = surfaceVideo.columns / 0.9 + 0.5
+    surface = 0.35 + 0.12 * np.cos(np.pi * x) - 0.03 * np.cos(2.0 * np.pi * x) + 0.02 * np.cos(3.0 * np.pi * x)
+    assert abs(surfaceVideo.firstMode(surface[None], 0.35)[0] - 0.12) < 1e-9
+
+@pytest.mark.parametrize('share, damping', [(1.0, 0.0), (1.0, 0.05), (0.88, 0.1), (1.05, 0.1)])
+def testAKnownOscillatorReadsItsFrequencyAndDamping(surfaceVideo, share, damping):
+
+    period, fill = 1.17, 0.3556
+    rolling = 2.0 * np.pi / period
+    times = np.arange(0.0, 5.0 * period, 0.02)
+    angle = lambda t: np.radians(4.0) * np.sin(rolling * t)
+    roll = {'times': times, 'angles': angle(times), 'accelerations': -rolling**2 * angle(times)}
+    forcing, natural = surfaceVideo.modeForcing(1.0, -rolling**2, fill)
+    w = share * natural
+    solution = solve_ivp(lambda t, y: [y[1], forcing * angle(t) - 2.0 * damping * natural * y[1] - w**2 * y[0]],
+                         (0.0, times[-1]), [0.0, 0.0], t_eval = times, rtol = 1e-9, atol = 1e-12)
+    reading = surfaceVideo.wave(times, solution.y[0], roll, period, fill)
+    # The slow start and the fit over 0.75 of a period leave a percent or two
+    assert np.abs(reading['frequency'] - share).max() < 0.015
+    assert np.abs(reading['damping'] - damping).max() < 0.015
+    # Once settled the lag is the oscillator's phase
+    if damping >= 0.1:
+        phase = np.arctan2(2.0 * damping * natural * rolling, w**2 - rolling**2) / (2.0 * np.pi)
+        assert abs(reading['lag'][-1] - phase) < 0.03
