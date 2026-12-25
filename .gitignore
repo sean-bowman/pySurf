@@ -48,3 +48,6 @@ docs/papers/
 
 # Temporary / generated job data
 temp/
+
+# SPHERIC test 10 package, fetched by validation/wallPressure/sphericTest10.py (no terms of use stated)
+validation/wallPressure/cache/

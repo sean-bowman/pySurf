@@ -44,7 +44,10 @@ along it, and that enforcement returns a penetrating particle to the water with 
 the wall; tests/testPaddle.py, that a tilted offshore face (a flap) returns one to a quarter spacing
 in front of it, moving no slower than the face; for the height-field bed, that each layer lies its offset below the bed along the
 normal and that the walls close the tank's corners. The wall's effect on a flow is validated through the sloshing tank in
-tests/testValidationSloshing.py.
+tests/testValidationSloshing.py. The container's standoff force: tests/testSphBoundaries.py checks
+its closed form face by face, and tests/testRollingTank.py that it runs alike on the device and the
+host, and that a dam break in SPHERIC test 10's scheme, which leaves fluid on the tank's faces
+without it, keeps all of it more than a quarter spacing off them with it.
 
 Sean Bowman [10/11/2026]
 
@@ -80,17 +83,69 @@ class ContainerBoundary:
         Boundary particle layers behind each face
     openTop : bool
         No boundary particles on the top face
+    standoffStrength : float
+        beta of the faces' standoff force (`standoffAccelerations`); 0 for none [-]
 
     '''
 
     def __init__(self, containerMin: np.ndarray, containerMax: np.ndarray, spacing: float,
-                 nLayers: int = 3, openTop: bool = True) -> None:
+                 nLayers: int = 3, openTop: bool = True, standoffStrength: float = 0.0) -> None:
 
         self.containerMin = np.asarray(containerMin, dtype = float).copy()
         self.containerMax = np.asarray(containerMax, dtype = float).copy()
         self.spacing = spacing      # [m]
         self.nLayers = nLayers
         self.openTop = openTop
+        self.standoffStrength = standoffStrength
+
+    @property
+    def standoff(self) -> float:
+        '''r0, the lattice's standoff from each face, half a spacing [m].'''
+        return 0.5 * self.spacing
+
+    def standoffAccelerations(self, positions: np.ndarray, isFluid: np.ndarray, soundSpeed: float) -> np.ndarray:
+
+        '''
+
+        The faces' standoff force on the fluid, per unit mass [m/s^2], shape (N, dim):
+
+            a = beta c0^2 / r0 (1 - d / r0)^2   along each face's inward normal, for d < r0 = spacing / 2
+
+        with d the distance from the face (zero past it). The lattice holds the fluid r0 from each
+        face, where the force is zero. Without it the extrapolated wall lets fluid pressed slowly
+        toward a face walk onto it: the density diffusion, which runs over fluid pairs only, removes
+        the compression the wall pairs add, and a kernel's gradient falls to zero at short range, so
+        the wall pushes less the closer the fluid comes. `enforce` then holds what reaches the face
+        there with no velocity through it, and its density never rises to push it off. With beta =
+        0.1 at h = 3 spacings and a Courant number of 0.25 the force's stiffness gives omega dt =
+        1.5 sqrt(2 beta) = 0.67. Boundary particles and the open top take none.
+
+        Parameters:
+        -----------
+        positions : np.ndarray
+            Every particle's position, shape (N, dim) [m]
+        isFluid : np.ndarray
+            Fluid mask, shape (N,)
+        soundSpeed : float
+            c0 [m/s]
+
+        '''
+
+        accelerations = np.zeros_like(positions, dtype = float)
+        if self.standoffStrength == 0.0:
+            return accelerations
+        r0 = self.standoff
+        scale = self.standoffStrength * soundSpeed**2 / r0
+        fluid = np.asarray(isFluid, dtype = bool)
+        for axis in range(self.dimensions):
+            below = np.maximum(positions[fluid, axis] - self.containerMin[axis], 0.0)
+            push = np.where(below < r0, scale * (1.0 - below / r0)**2, 0.0)
+            if not (axis == self.dimensions - 1 and self.openTop):
+                above = np.maximum(self.containerMax[axis] - positions[fluid, axis], 0.0)
+                push -= np.where(above < r0, scale * (1.0 - above / r0)**2, 0.0)
+            accelerations[fluid, axis] = push
+
+        return accelerations
 
     @property
     def dimensions(self) -> int:
